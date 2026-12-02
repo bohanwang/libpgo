@@ -19,5 +19,5 @@ endif()
 
 set_property(TARGET cubicMesherCore PROPERTY FOLDER "tools/internal")
 
-add_libpgo_tools(cubicMesher cubicMesher.cpp "")
+add_mesh_tool(cubicMesher cubicMesher.cpp "")
 target_link_libraries(cubicMesher PRIVATE cubicMesherCore argparse::argparse)

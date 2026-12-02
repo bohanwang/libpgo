@@ -1,3 +1,4 @@
+#include "configuredThreadLimit.h"
 #include "animationLoader.h"
 #include "abcWriter.h"
 
@@ -27,6 +28,7 @@ int AnimationLoader::load(const char *filename)
 
   auto jconfig_root = jconfig.handle();
   try {
+    threads = configuredTbbThreads(jconfig);
     for (auto &jmesh : jconfig_root["meshes"]) {
       AnimationSequence aseq;
       aseq.name = jmesh.at("name").get<std::string>();
@@ -44,6 +46,7 @@ int AnimationLoader::load(const char *filename)
     return 1;
   }
 
+  const auto threadLimit = limitTbbThreads(threads);
   for (auto &aseq : seqs) {
     double embeddedScale = 1, embeddingScale = 1, displacementScale = 1;
     if (aseq.scaleString.length()) {
@@ -312,6 +315,7 @@ int AnimationLoader::saveABC(const char *prefix)
     return 1;
   }
 
+  const auto threadLimit = limitTbbThreads(threads);
   for (const auto &aseq : seqs) {
     if (aseq.displayMeshV.size() == 0 || aseq.displayMeshF.empty() || aseq.displayDisplacements.cols() == 0) {
       SPDLOG_LOGGER_ERROR(Logging::lgr(), "Sequence {} has no geometry or no frames; refusing to write an empty archive.", aseq.name);

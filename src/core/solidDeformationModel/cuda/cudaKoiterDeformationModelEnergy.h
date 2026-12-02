@@ -17,7 +17,7 @@ class CudaKoiterDeformationModelEnergy final : public NonlinearOptimization::Cud
 {
 public:
   CudaKoiterDeformationModelEnergy(const SimulationMesh &mesh,
-    EigenSupport::ConstRefVecXd elasticParameters, bool zeroRestCurvature = false);
+    EigenSupport::ConstRefVecXd elasticParameters, bool zeroRestCurvature = false, bool projectHessian = true);
   ~CudaKoiterDeformationModelEnergy() override;
   CudaKoiterDeformationModelEnergy(const CudaKoiterDeformationModelEnergy &) = delete;
   CudaKoiterDeformationModelEnergy &operator=(const CudaKoiterDeformationModelEnergy &) = delete;
@@ -35,6 +35,7 @@ public:
 
 private:
   void prepareHessian(const double *deviceX, bool project);
+  const bool projectHessian;
   class Impl;
   std::unique_ptr<Impl> data;
 };

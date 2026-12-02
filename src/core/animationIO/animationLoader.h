@@ -46,6 +46,7 @@ public:
   const std::vector<AnimationSequence> &sequences() const { return seqs; }
 
 private:
+  int threads = 1;
   std::vector<AnimationSequence> seqs;
 };
 }  // namespace AnimationIO

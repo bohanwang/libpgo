@@ -227,11 +227,11 @@ int pgo::SimulationRunner::runCudaIPCSimulation(const ConfigFileJSON &config, bo
     auto makeElastic = [&]() -> std::shared_ptr<NO::CudaPotentialEnergy> {
       if (shell)
         return std::make_shared<SolidDeformationModel::CudaKoiterDeformationModelEnergy>(
-          *context.simulationMeshOwner, context.elasticParameters, context.zeroShellRestCurvature);
+          *context.simulationMeshOwner, context.elasticParameters, context.zeroShellRestCurvature, context.projectElasticHessian);
       const auto material = materialName == "stable-neo" ? SolidDeformationModel::DeformationModelElasticMaterial::STABLE_NEO :
                                                            SolidDeformationModel::DeformationModelElasticMaterial::STVK_VOL;
       return std::make_shared<SolidDeformationModel::CudaDeformationModelEnergy>(
-        *context.simulationMeshOwner, material, context.elasticEnergy->isMaterialMaxStepEnabled(), cubicValidity);
+        *context.simulationMeshOwner, material, context.elasticEnergy->isMaterialMaxStepEnabled(), cubicValidity, context.projectElasticHessian);
     };
     auto elastic = makeElastic();
     {

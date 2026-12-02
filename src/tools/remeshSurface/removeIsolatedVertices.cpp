@@ -1,6 +1,6 @@
 #include "triMeshGeo.h"
 
-int main(int argc, char **argv)
+int runMeshTool(int argc, char **argv)
 {
   if (argc < 3) {
     std::cout << "Usage: removeIsolatedVertices inputMesh outputMesh" << std::endl;

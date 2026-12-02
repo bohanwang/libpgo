@@ -401,8 +401,8 @@ public:
 };
 
 CudaKoiterDeformationModelEnergy::CudaKoiterDeformationModelEnergy(const SimulationMesh &mesh,
-  EigenSupport::ConstRefVecXd parameters, bool zeroRestCurvature):
-  data(std::make_unique<Impl>())
+  EigenSupport::ConstRefVecXd parameters, bool zeroRestCurvature, bool projectHessian):
+  projectHessian(projectHessian), data(std::make_unique<Impl>())
 {
   if (mesh.getElementType() != SimulationMeshType::SHELL || mesh.getNumElementVertices() != 6)
     throw std::invalid_argument("CUDA Koiter energy requires six-vertex shell patches.");
@@ -502,7 +502,7 @@ void CudaKoiterDeformationModelEnergy::addGradient(const double *deviceX, double
 
 void CudaKoiterDeformationModelEnergy::prepareHessian(const double *deviceX)
 {
-  prepareHessian(deviceX, true);
+  prepareHessian(deviceX, projectHessian);
 }
 
 void CudaKoiterDeformationModelEnergy::prepareExactHessian(const double *deviceX)

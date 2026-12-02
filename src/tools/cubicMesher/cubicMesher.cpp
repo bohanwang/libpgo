@@ -8,7 +8,7 @@
 #include <memory>
 #include <string>
 
-int main(int argc, char *argv[])
+int runMeshTool(int argc, char *argv[])
 {
   argparse::ArgumentParser program("cubicMesher");
   program.add_description("Voxelize a closed triangle mesh into a cubic .veg mesh");

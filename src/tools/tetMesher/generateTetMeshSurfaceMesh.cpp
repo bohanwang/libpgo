@@ -4,7 +4,7 @@
 #include <fstream>
 #include <iomanip>
 
-int main(int argc, char *argv[])
+int runMeshTool(int argc, char *argv[])
 {
   pgo::VolumetricMeshes::TetMesh tetMesh(argv[1]);
   std::vector<pgo::EigenSupport::V3d> vertices;

@@ -365,6 +365,16 @@ Deformation of an object with fixed triangle topology is supported through
 `EmbeddedSurfaceIPCPotentialEnergy::updateExternalSurface`; the config exposes
 translation only.
 
+## Elastic Hessian projection
+
+`project-elastic-hessian` is a JSON boolean shared by `runSim`, `runIPCSim` and
+`runCompression`. Its default, `true`, enables the material's projection.
+Koiter shells project the element Hessian. Tetrahedra and trilinear hexahedra
+project supported material tangents at integration points. For StVK-vol the
+volume contribution is added with its original tangent. Set the option to
+`false` to use the raw elastic Hessian. IPC barrier projection is independent.
+Existing shell configs may still use `project-shell-hessian`.
+
 ## Shell material
 
 Shell simulations use `elastic-material: koiter-stvk` with these keys:

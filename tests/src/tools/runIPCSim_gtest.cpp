@@ -1517,6 +1517,39 @@ TEST(RunIPCSimSetupGTest, RemovedAnalyticFloorFieldsAreRejected)
   EXPECT_THROW(pgo::RunIPCSim::buildShellIpcSimulation(config), std::invalid_argument);
 }
 
+TEST(RunIPCSimSetupGTest, ElasticHessianProjectionChangesShellTetAndCubicTangents)
+{
+  initializeRunIPCSimTestEnvironment();
+  ScopedTempDir tempDir;
+  const auto path = tempDir.path() / "projection.json";
+  for (const auto &input : { makeShellIPCConfig(tempDir.path(), 0), makeTetIPCConfig(tempDir.path(), 0),
+         makeCubicIPCConfig(tempDir.path(), 0) }) {
+    writeTextFile(path, input);
+    pgo::ConfigFileJSON config(path.string().c_str());
+    const bool shell = !config.exist("tet-mesh") && !config.exist("cubic-mesh");
+    auto tangent = [&]() {
+      const auto context = shell ? pgo::RunIPCSim::buildShellIpcSimulation(config) : pgo::RunIPCSim::buildVolumeIpcSimulation(config);
+      ES::SpMatD H;
+      context.elasticEnergy->createHessian(H);
+      context.elasticEnergy->hessian(-0.4 * context.simulationRestPosition, H);
+      return H;
+    };
+    const auto defaultH = tangent();
+    config.handle()["project-elastic-hessian"] = true;
+    EXPECT_TRUE(tangent().isApprox(defaultH));
+    config.handle()["project-elastic-hessian"] = false;
+    const auto rawH = tangent();
+    EXPECT_GT((rawH - defaultH).norm(), 1e-6 * defaultH.norm());
+    if (shell) {
+      config.handle().erase("project-elastic-hessian");
+      config.handle()["project-shell-hessian"] = false;
+      EXPECT_TRUE(tangent().isApprox(rawH));
+      config.handle()["project-elastic-hessian"] = true;
+      EXPECT_THROW(tangent(), std::invalid_argument);
+    }
+  }
+}
+
 TEST(RunIPCSimSetupGTest, ShellArealDensityScalesMassAndRejectsNonPositiveMaterial)
 {
   initializeRunIPCSimTestEnvironment();

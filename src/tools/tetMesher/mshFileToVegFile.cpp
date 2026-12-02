@@ -1,6 +1,6 @@
 #include "loadMshFile.h"
 
-int main(int argc, char **argv)
+int runMeshTool(int argc, char **argv)
 {
   if (argc != 3) {
     std::cerr << "Usage: mshFileToVegFile <input.msh> <output.veg>\n";

@@ -285,7 +285,7 @@ SimulationMesh *pgo::SolidDeformationModel::loadShellMesh(const Mesh::TriMeshGeo
       int e0 = triangle[j];
       int e1 = triangle[(j + 1) % 3];
 
-      if (neighborList[j] > 0) {
+      if (neighborList[j] >= 0) {
         Vec3i neighbor = triMeshGeo.tri(neighborList[j]);
         int neighborIdx = Mesh::getTriangleVertexOppositeEdge(neighbor, e0, e1);
         elementVertexIndices.emplace_back(neighborIdx);
@@ -329,7 +329,7 @@ SimulationMesh *pgo::SolidDeformationModel::loadShellMesh(const Mesh::TriMeshGeo
       int e0 = triangle[j];
       int e1 = triangle[(j + 1) % 3];
 
-      if (neighborList[j] > 0) {
+      if (neighborList[j] >= 0) {
         Vec3i neighbor = triMeshGeo.tri(neighborList[j]);
         int neighborIdx = Mesh::getTriangleVertexOppositeEdge(neighbor, e0, e1);
         elementVertexIndices.emplace_back(neighborIdx);

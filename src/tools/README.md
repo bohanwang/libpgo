@@ -48,6 +48,18 @@ Executables are written to `build/base/bin/` for the documented preset.
 `cubicMesherCore` is an internal static library used by `cubicMesher`, not a
 command-line executable.
 
+## TBB thread limit
+
+Set the top-level JSON field `"threads": 64` for `runSim`, `runIPCSim`,
+`validateIPCTrajectory` and `convertAnimation`. The compression project uses
+the same field for `runCompression` and `exportCompressionABC`.
+Mesh preparation tools accept a leading `--threads N` before their usual
+arguments or subcommand, for example `cubicMesher --threads 8 --help`.
+
+The value must be a positive integer. The default is the smaller of 64 and
+the concurrency available to TBB. This bounds host-side TBB parallelism.
+CPU affinity, OpenMP teams and GPU execution have separate controls.
+
 ## Simulation
 
 ### `runSim`

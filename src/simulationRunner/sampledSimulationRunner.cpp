@@ -1,3 +1,4 @@
+#include "configuredThreadLimit.h"
 #include "simulationRunner.h"
 
 #include "configFileJSON.h"
@@ -37,7 +38,6 @@
 #include <tbb/global_control.h>
 
 #include <memory>
-#include <thread>
 #include <iostream>
 
 namespace
@@ -58,7 +58,6 @@ int pgo::SimulationRunner::runSampledSimulationFromConfig(
   using namespace pgo::EigenSupport;
   namespace ES = EigenSupport;
 
-  tbb::global_control c(tbb::global_control::max_allowed_parallelism, std::min(64, (int)std::thread::hardware_concurrency()));
   tbb::global_control global_limit(tbb::global_control::thread_stack_size, 16 * 1024 * 1024);
 
   ConfigFileJSON jconfig;
@@ -73,6 +72,7 @@ int pgo::SimulationRunner::runSampledSimulationFromConfig(
   // Logging is initialized by the process entry point; only the configured
   // level is applied here.
   pgo::Logging::setLevel(RunSim::resolveConfiguredLogLevel(jconfig));
+  const auto threadLimit = pgo::limitTbbThreads(pgo::configuredTbbThreads(jconfig));
   RunSim::applyLinearSolverConfig(jconfig);
   pgo::Mesh::initPredicates();
 
@@ -163,7 +163,7 @@ int pgo::SimulationRunner::runSampledSimulationFromConfig(
   try {
     initialized = RunSim::initializeVolumetricSimulation(*volumetricMesh, elasticMat,
       pgo::SolidDeformationModel::DeformationModelPlasticMaterial::VOLUMETRIC_DOF6,
-      parseEnableMaterialMaxStep(jconfig));
+      parseEnableMaterialMaxStep(jconfig), RunSim::configuredElasticHessianProjection(jconfig));
   }
   catch (const std::exception &err) {
     SPDLOG_LOGGER_ERROR(Logging::lgr(), "{}", err.what());

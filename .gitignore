@@ -56,7 +56,6 @@ compile_commands.json
 *.pyc
 __pycache__/
 
-projects
 build-test
 
 # *.obj
@@ -82,3 +81,5 @@ paper/*
 *.pdf
 *.log
 *.abc
+
+/projects/compression/**/*.obj

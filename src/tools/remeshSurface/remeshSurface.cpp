@@ -6,7 +6,7 @@
 
 #include <argparse/argparse.hpp>
 
-int main(int argc, char *argv[])
+int runMeshTool(int argc, char *argv[])
 {
   argparse::ArgumentParser program("Remesh surface");
 

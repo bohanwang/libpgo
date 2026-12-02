@@ -182,7 +182,7 @@ std::size_t mergeCloseVertices(Mesh &mesh, double eps)
 
 // --- Minimal CLI: read mesh, merge, write mesh ---
 // Supports OFF/OBJ/PLY/… (whatever your CGAL build supports via read_polygon_mesh/write_polygon_mesh)
-int main(int argc, char **argv)
+int runMeshTool(int argc, char **argv)
 {
   if (argc < 3) {
     std::cerr << "Usage: " << argv[0] << " <input_mesh> <output_mesh>\n";

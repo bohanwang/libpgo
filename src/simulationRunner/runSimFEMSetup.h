@@ -8,6 +8,8 @@
 
 namespace pgo
 {
+class ConfigFileJSON;
+
 namespace SolidDeformationModel
 {
 class SimulationMesh;
@@ -32,11 +34,13 @@ struct InitializedVolumetricSimulation
   EigenSupport::VXd restPosition;
 };
 
+bool configuredElasticHessianProjection(const ConfigFileJSON &config);
+
 InitializedVolumetricSimulation initializeVolumetricSimulation(
   const VolumetricMeshes::VolumetricMesh &volumetricMesh,
   SolidDeformationModel::DeformationModelElasticMaterial elasticMat,
   SolidDeformationModel::DeformationModelPlasticMaterial plasticMat =
     SolidDeformationModel::DeformationModelPlasticMaterial::VOLUMETRIC_DOF6,
-  bool enableMaterialMaxStep = true);
+  bool enableMaterialMaxStep = true, bool projectElasticHessian = true);
 }  // namespace RunSim
 }  // namespace pgo

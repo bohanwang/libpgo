@@ -117,7 +117,7 @@ void expectVectorNear(const ES::VXd &actual, const ES::VXd &expected, double tol
   EXPECT_LE((actual - expected).norm(), tolerance * std::max(1e-16, expected.norm()));
 }
 
-void expectParity(Fixture &fixture, const ES::VXd &x)
+void expectParity(Fixture &fixture, const ES::VXd &x, bool projected = true)
 {
   const int n = x.size();
   DeviceBuffer<double> deviceX, deviceV, deviceOut;
@@ -140,7 +140,9 @@ void expectParity(Fixture &fixture, const ES::VXd &x)
   fixture.gpu->addHessianVector(deviceV.data(), deviceOut.data());
   deviceOut.download(result.data(), n);
   expectVectorNear(result, baseline + H * v, 2e-8);
-  EXPECT_GE(v.dot(result - baseline), -1e-9 * (H * v).norm());
+  if (projected) {
+    EXPECT_GE(v.dot(result - baseline), -1e-9 * (H * v).norm());
+  }
   deviceOut.upload(baseline.data(), n);
   fixture.gpu->addDiagonal(deviceOut.data());
   deviceOut.download(result.data(), n);
@@ -205,6 +207,14 @@ TEST_F(CudaKoiterDeformationModelEnergyGTest, InteriorPatchWithSixDistinctVertic
 {
   auto fixture = makeFixture(3);
   expectParity(fixture, deformed(fixture, 0.04));
+}
+
+TEST_F(CudaKoiterDeformationModelEnergyGTest, UnprojectedDefaultOperatorMatchesCpu)
+{
+  auto fixture = makeFixture(3);
+  fixture.manager->setEnforceSPD(0);
+  fixture.gpu = std::make_shared<CudaKoiterDeformationModelEnergy>(*fixture.mesh, fixture.parameters, false, false);
+  expectParity(fixture, deformed(fixture), false);
 }
 
 TEST_F(CudaKoiterDeformationModelEnergyGTest, ZeroRestCurvatureMatchesCpu)
