@@ -1,46 +1,36 @@
-# Static top-face loading
+# Force-controlled top-face loading
 
-Put the loading axis, final force and number of increments in the `load` object:
+`runLoad` measures how a finite shell deforms under a prescribed total force. The [Schwarz P 20×3×20 preset](config/schwarz_p_20x3x20.json) clamps the bottom vertices, distributes a downward force across the top vertices and solves for their displacement and the bottom support reaction. For moving rigid plates and a prescribed gap, see the [plate compression project](../compression/README.md).
 
-```json
-{
-  "load": { "axis": "y", "total-force": 45523079.612554915, "load-steps": 4 }
-}
-```
+## What the Schwarz P case measures
 
-`runLoad` selects the two faces along the configured `axis` from the scaled
-rest mesh. Vertices within `1e-8` of the minimum coordinate are fixed in all
-three displacement components. Vertices within `1e-8` of the maximum share
-`total-force` equally along the negative axis. The vertex sets are recomputed
-when the mesh, scale or axis changes.
+The runner selects faces from the scaled rest mesh along the configured axis. Here the axis is y. All three displacement components are fixed at vertices within `1e-8` of the minimum y. Vertices within `1e-8` of the maximum y receive equal forces along negative y and can move independently.
 
-The force reaches full magnitude in `load-steps` equal increments. At each
-increment, `runLoad` combines libpgo's shell and self-IPC energies with
-`LinearPotentialEnergy` weighted by −1 for the external work. It passes
-the fixed DOFs and their values directly to libpgo's static `NewtonSolver`.
+- The mesh has 2,449,080 vertices and 4,867,200 triangles, with 15,600 vertices on each selected face. The total force reaches 25%, 50%, 75% and 100% of `45523079.612554915` over four static solves. At full load each top vertex carries about `−2918.15` along y.
+- Each increment starts from the previous equilibrium. The potential combines shell energy, self IPC and external work `−f·u`. The solver uses 64 TBB threads, a Newton budget of 1500 per increment and a free-force tolerance of `1e-5`.
+- The shell and contact settings match the Neovius compression preset. The native `koiter-stvk` fields correspond to `E = 1e6`, `ν = 0.35` and thickness `0.06`. Self IPC uses `ipc-dhat = 0.008` and `ipc-kappa = 1.2e4`.
 
-## Schwarz P example
+The undeformed cell, load axis and total force come from the fit_micro_design experiment `output/design/ring_baseline20`. That baseline weights vertex forces by tributary area and uses a neo-Hookean membrane with `E = 1e8` and Koiter bending. Those choices affect the displacement field.
 
-The 20×3×20 example uses the shell and self-contact parameters of the
-[Neovius compression preset](../compression/config/neovius_5x5x3.json).
-The native `koiter-stvk` membrane and bending coefficients correspond to
-`E = 1e6`, `ν = 0.35` and thickness `0.06`. Generate them with
-`python3 projects/convert_koiter.py 1e6 0.35 0.06`. Self IPC uses
-`ipc-dhat = 0.008` and `ipc-kappa = 1.2e4`.
+## Run the example
 
-The Schwarz P cell, undeformed starting shape, loading axis and total force
-come from `fit_micro_design/output/design/ring_baseline20`. That baseline
-uses a neo-Hookean membrane (`E = 1e8`) with Koiter bending and distributes
-the force by tributary shell area. Here each top vertex receives an equal force.
-
-Download [schwarz_p_20x3x20.obj.xz from Google Drive](https://drive.google.com/file/d/1iEzCbFBDCfG8WLCmji0u_5fajlM5n4Fg/view)
-into `projects/load/meshes/` and extract it from the repository root:
+From the repository root, put the [public Schwarz P mesh archive](https://drive.google.com/file/d/1iEzCbFBDCfG8WLCmji0u_5fajlM5n4Fg/view) in `projects/load/meshes/` and extract it. The config reads the resulting OBJ. Install dependencies as described in the [source build guide](../../docs/guide/build/build-from-source.md).
 
 ```sh
 xz -dk projects/load/meshes/schwarz_p_20x3x20.obj.xz
+cmake -S . -B build/material -DCMAKE_BUILD_TYPE=Release \
+  -DPGO_ENABLE_FULL=ON -DPGO_BUILD_SUBPROJECTS=ON \
+  -DPGO_ENABLE_ALEMBIC=ON -DPGO_BUILD_TESTS=ON
+cmake --build build/material --target runLoad exportLoadABC
+build/material/bin/runLoad projects/load/config/schwarz_p_20x3x20.json
 ```
 
-The OBJ can also be generated with the sibling fit_micro Python environment:
+The JSON resolves `surface-mesh` and `output` relative to the config file. This preset writes under `build/load/schwarz_p_20x3x20/`.
+
+<details>
+<summary>Generate the same OBJ with a sibling fit_micro checkout</summary>
+
+Run from the libpgo repository root with the fit_micro mesh assets installed.
 
 ```sh
 ../fit_micro/.venv/bin/python - <<'PY'
@@ -55,52 +45,33 @@ write_obj(Path("projects/load/meshes/schwarz_p_20x3x20.obj"), mesh)
 PY
 ```
 
-The generated mesh has 2,449,080 vertices, 4,867,200 triangles and 15,600
-vertices on each loaded or fixed face. Build and run from the libpgo root using
-a configured build with projects enabled:
+</details>
 
-```sh
-cmake -S . -B build/material
-cmake --build build/material --target runLoad
-build/material/bin/runLoad projects/load/config/schwarz_p_20x3x20.json
-```
+## Read, resume and export a run
 
-At the final accepted load the runner writes the standard IPC outputs `deform0000.u`
-(displacements in column one) and `ret0000.obj`, plus `load.json`. The report includes the applied
-axial force, bottom support reaction, free-DOF residual and mean axial top
-displacement. Compression gives a negative applied force and a positive support
-reaction. Use a fresh output directory to keep independent experiments.
+Each converged, collision-free increment saves `frame_*/state.u` (displacement from rest) and `frame_*/step.json` (case identity, load step, signed applied force and free residual). At full load, `load.json` reports mean axial top displacement, bottom reaction and force per loaded vertex. Check that the positive bottom reaction balances the negative applied force. The final shape is in `ret0000.obj`, with displacement in the first column of `deform0000.u`.
 
-## Checkpoints and restart
-
-Every converged, collision-free increment publishes a directory such as
-`frame_000002/` under `output`. Its `state.u` stores the displacement from
-rest. Its `step.json` records the case and mesh fingerprint, increment number,
-signed total force and free residual. The complete directory is renamed into
-place after both files have been written.
-
-For the four-increment Schwarz P example, resume after increment 2 with:
+For example, if increment 2 is the latest accepted frame, resume at half load and solve the remaining increments:
 
 ```sh
 build/material/bin/runLoad projects/load/config/schwarz_p_20x3x20.json \
   --resume build/load/schwarz_p_20x3x20/frame_000002
-```
-
-In the same output directory, resume its latest accepted frame. To branch from
-an earlier frame, set `output` to a fresh directory. Keep the same mesh, load
-schedule, material and solver settings. The thread count can change. Resuming
-the final frame recreates the final outputs without another solve.
-
-## Export the animation
-
-With Alembic enabled, export the accepted frames from the configured output directory:
-
-```sh
-cmake --build build/material --target exportLoadABC
 build/material/bin/exportLoadABC projects/load/config/schwarz_p_20x3x20.json
 ```
 
-The exporter writes `load.abc` in that directory at 24 fps. A history starting
-at increment 1 includes a rest sample. The complete four-increment example
-therefore has five samples. A fork starting later contains only its own accepted
-frames. Re-run the exporter to include newly accepted increments.
+Keep the same mesh, material, contact parameters and load schedule on restart. Use a fresh output directory to branch from an earlier frame. The exporter writes `load.abc` at 24 fps. A complete run contains the rest shape and four accepted shapes.
+
+## Code and tests
+
+| Where | Responsibility |
+|---|---|
+| [src/runLoad.cpp](src/runLoad.cpp) | Reads the case, distributes each load increment, calls Newton, saves accepted frames and computes the final reaction and displacement report. |
+| [src/faceLoadDofs.cpp](src/faceLoadDofs.cpp) | Selects the clamped and loaded degrees of freedom from the rest geometry and axis. |
+| [src/exportLoadABC.cpp](src/exportLoadABC.cpp) and [shared checkpoint code](../checkpoint/) | Read accepted frames and write the shell animation using the same checkpoint and archive routines as compression. |
+| [runIPCSimSetup.cpp](../../src/simulationRunner/runIPCSimSetup.cpp) and [NewtonSolver.cpp](../../src/core/nonlinearOptimization/NewtonSolver.cpp) | Assemble the native shell and self IPC, and solve static equilibrium. |
+
+```sh
+ctest --test-dir build/material -R '^load_static_equilibrium$' --output-on-failure
+```
+
+The [CLI test](test/test_load.py) generates a small prism mesh, checks force sharing, fixed supports and reaction balance, compares single-increment and ramped solutions, and verifies checkpoint restart and ABC export. It also checks that the two formal presets agree on shell and contact parameters. The large Schwarz P mesh is only needed for the production case.
