@@ -10,6 +10,25 @@ Let `L` be the rest height along z. At compression `s`, each plate moves inward 
 - The shell uses native `koiter-stvk` with rest curvature. The membrane and bending coefficients in the JSON correspond to physical `E = 1e6`, `ν = 0.35` and thickness `0.06`. Regenerate them with `python3 projects/convert_koiter.py 1e6 0.35 0.06`. Self-contact uses IPC with `ipc-dhat = 0.008` and `ipc-kappa = 1.2e4`.
 - At each gap, CPU Newton starts from the last accepted displacement. The preset uses 64 TBB threads, up to 1500 iterations per increment and a free-force tolerance of `1e-5`. Each accepted frame has passed Newton convergence and the collision-free check. A failed Newton solve stops the loading loop.
 
+## Project-specific JSON fields
+
+The only project-specific addition to the generic IPC JSON is the required top-level `compression` object. Mesh, shell material, self IPC, Newton settings, threads and output keep their usual top-level fields.
+
+```json
+{
+  "compression": { "axis": "z", "s": 0.6, "delta-s": 0.005, "plate-stiffness": 2e7 }
+}
+```
+
+| Field inside `compression` | Accepted value | Meaning |
+|---|---|---|
+| `axis` | Required string, `x`, `y` or `z` | Plate normal. The extrema of the scaled rest mesh along this axis give the initial plate positions and gap `L`. |
+| `s` | Required number, `0 ≤ s < 1` | Target fraction of the initial gap removed. The final gap is `(1-s)L`. |
+| `delta-s` | Optional positive finite number | Increment in the dimensionless compression fraction. Each full increment moves each plate by `delta-s × L / 2`. The last increment is clipped to the target. Omit it for a single solve at the target, including a rest solve when `s = 0`. |
+| `plate-stiffness` | Required positive finite number | Normal penalty stiffness per penetrating vertex. A penetration of depth `δ` gives force magnitude `kδ`. The separate top-level `ipc-kappa` controls shell self-contact. |
+
+Use a static CPU shell at rest, zero gravity, frictionless self IPC and no external IPC objects. Supply `"fixed-vertices": []` at the top level. The runner sets the three lateral constraints itself.
+
 ## Run the example
 
 Run these commands from the repository root. Download `neovius_5x5x3.obj` from the [public mesh folder](https://drive.google.com/drive/folders/1aGxPiPHQ1-ROZ6v11lZtQVW8gRqDdCHz) into `projects/compression/meshes/`. For the regression tests below, download `schwarz_p_2x1x1.obj` into the same directory. Install the dependencies listed in the [source build guide](../../docs/guide/build/build-from-source.md).

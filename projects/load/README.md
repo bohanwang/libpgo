@@ -12,6 +12,24 @@ The runner selects faces from the scaled rest mesh along the configured axis. He
 
 The undeformed cell, load axis and total force come from the fit_micro_design experiment `output/design/ring_baseline20`. That baseline weights vertex forces by tributary area and uses a neo-Hookean membrane with `E = 1e8` and Koiter bending. Those choices affect the displacement field.
 
+## Project-specific JSON fields
+
+The only project-specific addition to the generic IPC JSON is the required top-level `load` object. Mesh, shell material, self IPC, Newton settings, threads and output keep their usual top-level fields.
+
+```json
+{
+  "load": { "axis": "y", "total-force": 45523079.612554915, "load-steps": 4 }
+}
+```
+
+| Field inside `load` | Accepted value | Meaning |
+|---|---|---|
+| `axis` | Required string, `x`, `y` or `z` | Selects the two faces of the scaled rest mesh. The minimum-coordinate face is clamped in all three components. The maximum-coordinate face receives forces along the negative axis. |
+| `total-force` | Required finite number ≥ 0 | Final force magnitude summed over the entire loaded face. If `N` vertices are selected, each receives axial force `−total-force / N` at full load. |
+| `load-steps` | Required positive integer | Number of equal force increments. At increment `i` (starting at 1), the total applied axial force is `−total-force × i / load-steps`. A value of 1 applies full load in one solve. |
+
+Use a static CPU shell at rest, zero gravity, frictionless self IPC and no external IPC objects. Omit `load-vertices`. Omit `fixed-vertices` or supply an empty array. The runner selects both vertex sets from `load.axis`.
+
 ## Run the example
 
 From the repository root, put the [public Schwarz P mesh archive](https://drive.google.com/file/d/1iEzCbFBDCfG8WLCmji0u_5fajlM5n4Fg/view) in `projects/load/meshes/` and extract it. The config reads the resulting OBJ. Install dependencies as described in the [source build guide](../../docs/guide/build/build-from-source.md).
