@@ -163,7 +163,7 @@ int pgo::SimulationRunner::runSampledSimulationFromConfig(
   try {
     initialized = RunSim::initializeVolumetricSimulation(*volumetricMesh, elasticMat,
       pgo::SolidDeformationModel::DeformationModelPlasticMaterial::VOLUMETRIC_DOF6,
-      parseEnableMaterialMaxStep(jconfig));
+      parseEnableMaterialMaxStep(jconfig), RunSim::configuredElasticHessianProjection(jconfig));
   }
   catch (const std::exception &err) {
     SPDLOG_LOGGER_ERROR(Logging::lgr(), "{}", err.what());

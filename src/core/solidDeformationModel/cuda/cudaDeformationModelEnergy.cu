@@ -811,14 +811,14 @@ public:
 };
 
 CudaDeformationModelEnergy::CudaDeformationModelEnergy(const SimulationMesh &mesh, bool enableMaterialMaxStep,
-  CubicValidity cubicValidity):
-  CudaDeformationModelEnergy(mesh, DeformationModelElasticMaterial::STABLE_NEO, enableMaterialMaxStep, cubicValidity)
+  CubicValidity cubicValidity, bool projectElasticHessian):
+  CudaDeformationModelEnergy(mesh, DeformationModelElasticMaterial::STABLE_NEO, enableMaterialMaxStep, cubicValidity, projectElasticHessian)
 {
 }
 
 CudaDeformationModelEnergy::CudaDeformationModelEnergy(const SimulationMesh &mesh,
-  DeformationModelElasticMaterial material, bool enableMaterialMaxStep, CubicValidity cubicValidity):
-  data(std::make_unique<Impl>())
+  DeformationModelElasticMaterial material, bool enableMaterialMaxStep, CubicValidity cubicValidity, bool projectElasticHessian):
+  projectElasticHessian(projectElasticHessian), data(std::make_unique<Impl>())
 {
   if (material != DeformationModelElasticMaterial::STABLE_NEO && material != DeformationModelElasticMaterial::STVK_VOL)
     throw std::invalid_argument("CUDA volumetric FEM supports only Stable Neo-Hookean and StVK-vol materials.");
@@ -919,7 +919,7 @@ void CudaDeformationModelEnergy::addGradient(const double *deviceX, double *devi
 
 void CudaDeformationModelEnergy::prepareHessian(const double *deviceX)
 {
-  prepareHessian(deviceX, true);
+  prepareHessian(deviceX, projectElasticHessian);
 }
 
 void CudaDeformationModelEnergy::prepareExactHessian(const double *deviceX)

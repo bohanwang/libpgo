@@ -378,6 +378,7 @@ IpcSimulationContext buildShellIpcSimulation(const pgo::ConfigFileJSON &jconfig)
   const pgo::Mesh::BoundingBox surfaceBox(surfaceMesh.positions());
   const bool ipcHeuristic = jconfig.exist("ipc-heuristic") ? jconfig.getValue<bool>("ipc-heuristic", 1) : false;
   const bool enableMaterialMaxStep = parseEnableMaterialMaxStep(jconfig);
+  const bool projectElasticHessian = RunSim::configuredElasticHessianProjection(jconfig);
   const bool zeroRestCurvature = jconfig.exist("shell-zero-rest-curvature") ? jconfig.getValue<bool>("shell-zero-rest-curvature", 1) : false;
   std::string dhatSource;
   const Contact::CIPC::SurfaceIPCCore::Parameters ipcParams = makeShellIPCParams(jconfig, surfaceBox, shellMaterial, dhatSource);
@@ -387,6 +388,7 @@ IpcSimulationContext buildShellIpcSimulation(const pgo::ConfigFileJSON &jconfig)
     std::cout << (i ? ", " : "") << shellMaterial.elementParams[i];
   std::cout << "], shell-thickness=" << shellMaterial.thickness
             << ", shell-areal-density=" << shellMaterial.arealDensity
+            << ", project-elastic-hessian=" << (projectElasticHessian ? "true" : "false")
             << ", shell-zero-rest-curvature=" << (zeroRestCurvature ? "true" : "false") << std::endl;
   std::cout << "runIPCSim phase1D shell IPC parameters: "
             << "ipc-heuristic=" << (ipcHeuristic ? "true" : "false") << ", "
@@ -405,7 +407,7 @@ IpcSimulationContext buildShellIpcSimulation(const pgo::ConfigFileJSON &jconfig)
 
   dmm->setMesh(simMesh.get(), nullptr, nullptr);
   dmm->init(pgo::SolidDeformationModel::DeformationModelPlasticMaterial::SHELL_FF_DOF0, shellMaterial.type);
-  dmm->setEnforceSPD(1);
+  dmm->setEnforceSPD(projectElasticHessian);
   if (zeroRestCurvature)
     dmm->zeroShellRestCurvature();
 
@@ -502,6 +504,7 @@ IpcSimulationContext buildShellIpcSimulation(const pgo::ConfigFileJSON &jconfig)
   context.deformationModelAssemblerOwner = assembler;
   context.elasticEnergy = elasticEnergy;
   context.elasticParameters = std::move(elasticParams);
+  context.projectElasticHessian = projectElasticHessian;
   context.zeroShellRestCurvature = zeroRestCurvature;
   context.pullingHessianBaseOwner = std::move(pullingHessianBase);
   context.pullingEnergies = std::move(pullingEnergies);
@@ -529,6 +532,7 @@ IpcSimulationContext buildVolumeIpcSimulation(const pgo::ConfigFileJSON &jconfig
   const double scale = parseScale(jconfig);
   const SolidDeformationModel::DeformationModelElasticMaterial elasticMat = parseVolumeElasticMaterial(jconfig);
   const bool enableMaterialMaxStep = parseEnableMaterialMaxStep(jconfig);
+  const bool projectElasticHessian = RunSim::configuredElasticHessianProjection(jconfig);
 
   const RunSim::ResolvedRunSimPaths resolvedPaths = RunSim::resolveRunSimPaths(jconfig);
   std::unique_ptr<VolumetricMeshes::VolumetricMesh> volumetricMesh =
@@ -545,6 +549,7 @@ IpcSimulationContext buildVolumeIpcSimulation(const pgo::ConfigFileJSON &jconfig
   const Contact::CIPC::SurfaceIPCCore::Parameters ipcParams = makeVolumeIPCParams(jconfig, surfaceBox, dhatSource);
 
   std::cout << "runIPCSim phase1D volume IPC parameters: "
+            << "project-elastic-hessian=" << (projectElasticHessian ? "true" : "false") << ", "
             << "ipc-heuristic=false, "
             << "source=" << dhatSource << ", "
             << "enable-material-max-step=" << (enableMaterialMaxStep ? "true" : "false") << ", "
@@ -569,7 +574,7 @@ IpcSimulationContext buildVolumeIpcSimulation(const pgo::ConfigFileJSON &jconfig
   RunSim::InitializedVolumetricSimulation initialized =
     RunSim::initializeVolumetricSimulation(*volumetricMesh, elasticMat,
       SolidDeformationModel::DeformationModelPlasticMaterial::VOLUMETRIC_DOF6,
-      enableMaterialMaxStep);
+      enableMaterialMaxStep, projectElasticHessian);
   if (W.cols() != initialized.restPosition.size())
     throwConfigError("runIPCSim phase1D volume setup produced an embedding matrix incompatible with simulation DOFs.");
 
@@ -606,6 +611,7 @@ IpcSimulationContext buildVolumeIpcSimulation(const pgo::ConfigFileJSON &jconfig
   context.deformationModelManagerOwner = initialized.dmm;
   context.deformationModelAssemblerOwner = initialized.assembler;
   context.elasticEnergy = initialized.elasticEnergy;
+  context.projectElasticHessian = projectElasticHessian;
   context.pullingHessianBaseOwner = std::move(pullingHessianBase);
   context.pullingEnergies = std::move(pullingEnergies);
   context.pullingTargets = std::move(pullingTargets);

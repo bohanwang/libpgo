@@ -1,6 +1,7 @@
 #include "runSimFEMSetup.h"
 
 // Shared FEM setup used by the sampled and IPC runners.
+#include "configFileJSON.h"
 #include "cubicMesh.h"
 #include "deformationModel.h"
 #include "deformationModelAssembler.h"
@@ -16,11 +17,23 @@
 
 namespace pgo::RunSim
 {
+bool configuredElasticHessianProjection(const ConfigFileJSON &config)
+{
+  const auto &json = config.handle();
+  if (json.contains("project-shell-hessian") && !json.contains("tet-mesh") && !json.contains("cubic-mesh")) {
+    const bool legacy = json.at("project-shell-hessian").get<bool>();
+    if (json.value("project-elastic-hessian", legacy) != legacy)
+      throw std::invalid_argument("Conflicting project-elastic-hessian and legacy project-shell-hessian settings.");
+    return legacy;
+  }
+  return json.value("project-elastic-hessian", true);
+}
+
 InitializedVolumetricSimulation initializeVolumetricSimulation(
   const VolumetricMeshes::VolumetricMesh &volumetricMesh,
   SolidDeformationModel::DeformationModelElasticMaterial elasticMat,
   SolidDeformationModel::DeformationModelPlasticMaterial plasticMat,
-  bool enableMaterialMaxStep)
+  bool enableMaterialMaxStep, bool projectElasticHessian)
 {
   using namespace pgo::SolidDeformationModel;
   namespace ES = pgo::EigenSupport;
@@ -55,7 +68,7 @@ InitializedVolumetricSimulation initializeVolumetricSimulation(
   initialized.dmm = std::make_shared<DeformationModelManager>();
   initialized.dmm->setMesh(initialized.simMesh.get(), nullptr, nullptr);
   initialized.dmm->init(plasticMat, elasticMat);
-  initialized.dmm->setEnforceSPD(1);
+  initialized.dmm->setEnforceSPD(projectElasticHessian);
 
   std::vector<double> elementWeights(initialized.simMesh->getNumElements(), 1.0);
   initialized.assembler = std::make_shared<DeformationModelAssembler>(initialized.dmm, elementWeights.data());

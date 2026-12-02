@@ -302,6 +302,29 @@ TEST_F(CudaDeformationModelEnergyGTest, TinyAndMirroredRestTetsMatchCpu)
   }
 }
 
+TEST_F(CudaDeformationModelEnergyGTest, UnprojectedDefaultMatchesCpuForTetAndCubic)
+{
+  for (bool cubic : { false, true }) {
+    auto fixture = cubic ? makeCubicFixture() : makeFixture();
+    fixture.manager->setEnforceSPD(0);
+    CudaDeformationModelEnergy gpu(*fixture.mesh, true, CudaDeformationModelEnergy::CubicValidity::Gauss, false);
+    const ES::VXd x = affineDisplacement(fixture, 0.6 * ES::M3d::Identity());
+    const ES::VXd v = ES::VXd::LinSpaced(x.size(), -1., 1.);
+    ES::SpMatD H;
+    fixture.cpu->createHessian(H);
+    fixture.cpu->hessian(x, H);
+    DeviceBuffer<double> dx, dv, out(x.size());
+    dx.upload(x.data(), x.size());
+    dv.upload(v.data(), v.size());
+    out.zero();
+    gpu.prepareHessian(dx.data());
+    gpu.addHessianVector(dv.data(), out.data());
+    ES::VXd result(x.size());
+    out.download(result.data(), result.size());
+    expectVectorNear(result, H * v, 3e-10);
+  }
+}
+
 TEST_F(CudaDeformationModelEnergyGTest, ExactTangentMatchesCpuAndGradientDerivative)
 {
   for (bool cubic : { false, true }) {

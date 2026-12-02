@@ -11,7 +11,7 @@ enum class DeformationModelElasticMaterial;
 
 // Stable Neo-Hookean or StVK-vol tetrahedral/trilinear cubic FEM with identity
 // plastic deformation. Cubic elements use the CPU's 2x2x2 Gauss quadrature and
-// project the 9x9 material tangent independently at every quadrature point in
+// by default project the 9x9 material tangent independently at every quadrature point in
 // prepareHessian(); StVK-vol adds the unprojected volume tangent afterward,
 // matching CPU combined-material semantics. prepareExactHessian() retains both
 // unmodified tangents.
@@ -33,9 +33,9 @@ public:
   };
 
   explicit CudaDeformationModelEnergy(const SimulationMesh &mesh, bool enableMaterialMaxStep = true,
-    CubicValidity cubicValidity = CubicValidity::Gauss);
+    CubicValidity cubicValidity = CubicValidity::Gauss, bool projectElasticHessian = true);
   CudaDeformationModelEnergy(const SimulationMesh &mesh, DeformationModelElasticMaterial material,
-    bool enableMaterialMaxStep = true, CubicValidity cubicValidity = CubicValidity::Gauss);
+    bool enableMaterialMaxStep = true, CubicValidity cubicValidity = CubicValidity::Gauss, bool projectElasticHessian = true);
   ~CudaDeformationModelEnergy() override;
   CudaDeformationModelEnergy(const CudaDeformationModelEnergy &) = delete;
   CudaDeformationModelEnergy &operator=(const CudaDeformationModelEnergy &) = delete;
@@ -52,6 +52,7 @@ public:
 
 private:
   void prepareHessian(const double *deviceX, bool projectMaterialTangent);
+  const bool projectElasticHessian;
   class Impl;
   std::unique_ptr<Impl> data;
 };

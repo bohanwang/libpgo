@@ -66,6 +66,7 @@ struct IpcSimulationContext
   std::shared_ptr<SolidDeformationModel::DeformationModelEnergy> elasticEnergy;
   // Per-element shell parameters shared by CPU and device execution models.
   EigenSupport::VXd elasticParameters;
+  bool projectElasticHessian = true;
   bool zeroShellRestCurvature = false;
   std::shared_ptr<EigenSupport::SpMatD> pullingHessianBaseOwner;
   std::vector<std::shared_ptr<ConstraintPotentialEnergies::MultipleVertexPulling>> pullingEnergies;
