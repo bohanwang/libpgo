@@ -4,9 +4,10 @@
 It uses libpgo's CPU Newton solver for static equilibrium, IPC for shell
 self-contact, and a quadratic penalty for vertices that penetrate either plate.
 
-## Choose a case
+## Neovius 5×5×3
 
-Put the plate settings in the `compression` object. The 5×5×3 cases use:
+The Neovius example loads a 5×5×3 shell along z in 120 fixed increments.
+Its `compression` block sets the target, increment and plate stiffness. [Case configuration](config/neovius_5x5x3.json)
 
 ```json
 {
@@ -18,27 +19,22 @@ The load parameter `s` is the fraction of the initial height `L` removed along
 the loading axis. At `s = 0` the shell is at rest. At `s = 0.60` each plate
 has moved inward by `0.30L`, leaving a gap of `0.40L`.
 
-| Case | Config | Target `s` | Fixed increment `delta-s` | Scheduled steps |
-|---|---|---:|---:|---:|
-| Schwarz P 2×1×1 regression | [schwarz_p_2x1x1.json](config/schwarz_p_2x1x1.json) | 0.015 | 0.005 | 3 |
-| 5×5×3 compression experiments | [One JSON per mesh](config/) | 0.60 | 0.005 | 120 |
+The preset uses 64 threads, a Newton iteration budget of 1500 per step and a
+free-force tolerance of `1e-5`. Other 5×5×3 meshes have their own presets in
+the same directory. [All case configurations](config/)
 
-The seven 5×5×3 meshes are Gyroid, IWP, Model Iso Nu, Neovius, Schwarz D,
-Schwarz P and Weighted Schwarz P. Every example uses the fit_micro static plate increment of `0.005` along z.
-The 5×5×3 targets also match their corresponding fit_micro cases. This runner uses fixed steps.
 If Newton fails, it records the failure and stops at the last accepted frame.
 
 ## Prepare the mesh and build
 
-Run the commands below from the repository root. Download the OBJ matching
-your config into `projects/compression/meshes/` and keep its filename.
-The regression tests need only `schwarz_p_2x1x1.obj`. [Mesh downloads on Google Drive](https://drive.google.com/drive/folders/1aGxPiPHQ1-ROZ6v11lZtQVW8gRqDdCHz)
+Run the commands below from the repository root. Place `neovius_5x5x3.obj`
+in `projects/compression/meshes/`. [Mesh downloads on Google Drive](https://drive.google.com/drive/folders/1aGxPiPHQ1-ROZ6v11lZtQVW8gRqDdCHz)
 
-To fetch all eight meshes with an authenticated rclone remote named `gdrive`, run
+With an authenticated rclone remote named `gdrive`, fetch the Neovius mesh with
 
 ```sh
 rclone copy gdrive: projects/compression/meshes \
-  --drive-root-folder-id 1aGxPiPHQ1-ROZ6v11lZtQVW8gRqDdCHz --include '*.obj'
+  --drive-root-folder-id 1aGxPiPHQ1-ROZ6v11lZtQVW8gRqDdCHz --include 'neovius_5x5x3.obj'
 ```
 
 Build the solver, Alembic exporter and regression test with the usual libpgo
@@ -53,17 +49,17 @@ cmake --build build/material --target runCompression exportCompressionABC compre
 
 ## Run and inspect a result
 
-For the Schwarz P 5×5×3 experiment, run
+To start the Neovius run from rest, use
 
 ```sh
-build/material/bin/runCompression projects/compression/config/schwarz_p_5x5x3.json
+build/material/bin/runCompression projects/compression/config/neovius_5x5x3.json
 ```
 
 The 5×5×3 configs set `"threads": 64` for host-side TBB work. The solver
 prints the active TBB limit at startup. You can change this setting when
 resuming a checkpoint or exporting an animation.
 
-This config writes to `build/compression/schwarz_p_5x5x3_z040/`. Both
+This config writes to `build/compression/neovius_5x5x3_z040/`. Both
 `output` and `surface-mesh` resolve relative to the JSON file. Each step starts
 from the previous accepted shape. The solver moves the plates to the target
 gap, holds them there, and solves for the shell displacement. Each penetrating
@@ -93,11 +89,11 @@ resume arguments to log the residual and step lengths at every Newton iteration.
 ## Resume from a checkpoint
 
 Use the latest accepted frame to continue in the same output directory. For
-example, if the Schwarz P 5×5×3 run stopped after accepting step 20 (`s=0.10`),
+example, if the Neovius 5×5×3 run stopped after accepting step 20 (`s=0.10`),
 
 ```sh
-build/material/bin/runCompression projects/compression/config/schwarz_p_5x5x3.json \
-  --resume build/compression/schwarz_p_5x5x3_z040/frame_000020
+build/material/bin/runCompression projects/compression/config/neovius_5x5x3.json \
+  --resume build/compression/neovius_5x5x3_z040/frame_000020
 ```
 
 To branch from an earlier frame, set `output` to a fresh directory and pass the
@@ -114,10 +110,10 @@ under conversion, so those checkpoints require a fresh run.
 Pass the run's config to the exporter once at least one frame has been accepted.
 
 ```sh
-build/material/bin/exportCompressionABC projects/compression/config/schwarz_p_5x5x3.json
+build/material/bin/exportCompressionABC projects/compression/config/neovius_5x5x3.json
 ```
 
-Open `build/compression/schwarz_p_5x5x3_z040/compression.abc` in an Alembic
+Open `build/compression/neovius_5x5x3_z040/compression.abc` in an Alembic
 viewer. The archive contains the shell at 24 fps, one sample per accepted
 loading step. A history starting at step 1 also includes the rest shape, so a
 complete 120-step run produces 121 samples. A branch written into a fresh
@@ -146,6 +142,9 @@ the following native values for the compression cases.
 | `shell-poisson-ratio` and `shell-bending-poisson-ratio` | 0.25925925925925924 |
 
 ## Regression tests
+
+The tests use a smaller Schwarz P 2×1×1 shell. Place `schwarz_p_2x1x1.obj` in
+`projects/compression/meshes/` before running them. [Regression configuration](config/schwarz_p_2x1x1.json)
 
 ```sh
 ctest --test-dir build/material -R '^compression_(material|fixed_steps)$' --output-on-failure
