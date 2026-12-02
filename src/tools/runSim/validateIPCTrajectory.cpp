@@ -1,3 +1,4 @@
+#include "configuredThreadLimit.h"
 #include "configFileJSON.h"
 #include "hexJacobianValidation.h"
 #include "triangleAreaValidation.h"
@@ -873,6 +874,7 @@ int validate(const fs::path &configPath, const fs::path &reportOverride, const f
   pgo::ConfigFileJSON config;
   if (!config.open(configPath.string().c_str()))
     throw std::runtime_error("Cannot open trajectory configuration.");
+  const auto threadLimit = pgo::limitTbbThreads(pgo::configuredTbbThreads(config));
   const bool cubic = config.exist("cubic-mesh");
   const bool shell = !cubic && !config.exist("tet-mesh");
   const bool intervalGeometry = cubic || shell;

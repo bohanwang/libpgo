@@ -1,3 +1,4 @@
+#include "configuredThreadLimit.h"
 #include "simulationRunner.h"
 
 #include "configFileJSON.h"
@@ -71,6 +72,7 @@ int pgo::SimulationRunner::runIPCSimulationFromConfig(
     if (jconfig.open(configFilename.string().c_str()) != true)
       return 1;
 
+    const auto threadLimit = pgo::limitTbbThreads(pgo::configuredTbbThreads(jconfig));
     const std::string backend = jconfig.exist("simulation-backend") ? jconfig.getString("simulation-backend") : "cpu";
     if (backend == "cuda") {
 #ifdef PGO_HAS_CUDA_IPC
