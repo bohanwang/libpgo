@@ -16,9 +16,11 @@ def main(executable, example, exporter=None):
             "f 1 2 3\nf 4 6 5\nf 1 4 5\nf 1 5 2\nf 2 5 6\nf 2 6 3\nf 3 6 4\nf 3 4 1\n"
         )
         config = json.loads(Path(example).read_text())
-        converter = Path(example).resolve().parents[2] / "convert_koiter.py"
-        material = json.loads(subprocess.check_output([sys.executable, converter, "1e8", ".35", ".063682061"]))
-        assert all(config[key] == value for key, value in material.items())
+        projects = Path(example).resolve().parents[2]
+        compression = json.loads((projects / "compression/config/neovius_5x5x3.json").read_text())
+        for key in compression:
+            if key in ("elastic-material", "contact-model") or key.startswith(("shell-", "ipc-")):
+                assert config[key] == compression[key], key
         config.update({"surface-mesh": "prism.obj", "shell-youngs-modulus": 1e5,
                        "shell-bending-youngs-modulus": 4e5, "threads": 1, "solver-eps": 1e-6})
         config["load"]["total-force"] = 9

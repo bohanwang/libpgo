@@ -21,16 +21,17 @@ the fixed DOFs and their values directly to libpgo's static `NewtonSolver`.
 
 ## Schwarz P example
 
-The 20×3×20 example uses the same Schwarz P cell, y axis, nominal thickness
-and total load as the undeformed baseline in
-`fit_micro_design/output/design/ring_baseline20`. The design code distributes
-the load in proportion to each top vertex's tributary shell area. This project
-distributes it equally. The example uses libpgo's native `koiter-stvk` and self IPC. Its membrane and bending moduli
-are specified separately to reproduce the plane-stress coefficients at
-`E = 1e8`, `ν = 0.35` and thickness `0.063682061`. Generate these native
-JSON fields with `python3 projects/convert_koiter.py 1e8 0.35 0.063682061`. The design code uses a neo-Hookean membrane with Koiter
-bending and can load a plastically relaxed shape. This example starts from
-the undeformed tiled shell.
+The 20×3×20 example uses the shell and self-contact parameters of the
+[Neovius compression preset](../compression/config/neovius_5x5x3.json).
+The native `koiter-stvk` membrane and bending coefficients correspond to
+`E = 1e6`, `ν = 0.35` and thickness `0.06`. Generate them with
+`python3 projects/convert_koiter.py 1e6 0.35 0.06`. Self IPC uses
+`ipc-dhat = 0.008` and `ipc-kappa = 1.2e4`.
+
+The Schwarz P cell, undeformed starting shape, loading axis and total force
+come from `fit_micro_design/output/design/ring_baseline20`. That baseline
+uses a neo-Hookean membrane (`E = 1e8`) with Koiter bending and distributes
+the force by tributary shell area. Here each top vertex receives an equal force.
 
 Download [schwarz_p_20x3x20.obj.xz from Google Drive](https://drive.google.com/file/d/1iEzCbFBDCfG8WLCmji0u_5fajlM5n4Fg/view)
 into `projects/load/meshes/` and extract it from the repository root:
