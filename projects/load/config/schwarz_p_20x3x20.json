@@ -1,0 +1,36 @@
+{
+  "surface-mesh": "../meshes/schwarz_p_20x3x20.obj",
+  "scale": 1.0,
+  "elastic-material": "koiter-stvk",
+  "shell-youngs-modulus": 23319615.912208505,
+  "shell-poisson-ratio": 0.25925925925925924,
+  "shell-bending-youngs-modulus": 93278463.64883402,
+  "shell-bending-poisson-ratio": 0.25925925925925924,
+  "shell-thickness": 0.063682061,
+  "shell-zero-rest-curvature": false,
+  "contact-model": "ipc",
+  "ipc-dhat": 0.001,
+  "ipc-kappa": 10000000.0,
+  "simulation-backend": "cpu",
+  "sim-type": "static",
+  "g": [
+    0,
+    0,
+    0
+  ],
+  "init-disp": [
+    0,
+    0,
+    0
+  ],
+  "threads": 64,
+  "project-elastic-hessian": true,
+  "solver-eps": 1e-05,
+  "solver-max-iter": 1500,
+  "output": "../../../build/load/schwarz_p_20x3x20",
+  "load": {
+    "axis": "y",
+    "total-force": 45523079.612554915,
+    "load-steps": 4
+  }
+}
