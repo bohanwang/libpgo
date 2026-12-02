@@ -10,7 +10,7 @@
   "shell-zero-rest-curvature": false,
   "contact-model": "ipc",
   "ipc-dhat": 0.008,
-  "ipc-kappa": 1e7,
+  "ipc-kappa": 1.2e4,
   "simulation-backend": "cpu",
   "sim-type": "static",
   "g": [0, 0, 0],
