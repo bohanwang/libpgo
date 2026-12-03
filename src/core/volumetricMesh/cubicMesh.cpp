@@ -191,7 +191,7 @@ CubicMesh *CubicMesh::createFromUniformGrid(int resolution, int numVoxels, int *
 }
 
 CubicMesh::CubicMesh(const CubicMesh &cubeMesh, int numElements, int *elements, std::map<int, int> *vertexMap_):
-  VolumetricMesh(cubeMesh, numElements, elements, vertexMap_)
+  VolumetricMesh(cubeMesh, numElements, elements, vertexMap_), parallelepipedMode(cubeMesh.parallelepipedMode)
 {
   cubeSize = cubeMesh.getCubeSize();
   SetInverseCubeSize();

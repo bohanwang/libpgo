@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include "cubicMesh.h"
 #include "tetMesh.h"
 #include "volumetricMeshENuMaterial.h"
 #include "volumetricMeshMooneyRivlinMaterial.h"
@@ -10,6 +11,8 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <memory>
+#include <new>
 #include <optional>
 #include <string>
 #include <vector>
@@ -545,5 +548,55 @@ TEST(VolumetricMeshGTest, MalformedBinaryMeshesAreRejected)
       out.write(bytes.data(), (std::streamsize)length);
     }
     EXPECT_THROW(TetMesh(path.string().c_str(), VolumetricMesh::BINARY, 0), int);
+  }
+}
+
+namespace
+{
+// Exposes the protected parallelepipedMode of a CubicMesh.
+class CubicMeshProbe : public CubicMesh
+{
+public:
+  using CubicMesh::CubicMesh;
+  int getParallelepipedMode() const { return parallelepipedMode; }
+};
+}  // namespace
+
+TEST(VolumetricMeshGTest, CubicSubmeshKeepsTheParallelepipedModeOfItsSource)
+{
+  int voxels[6] = { 0, 0, 0, 1, 0, 0 };
+  std::unique_ptr<CubicMesh> source(CubicMesh::createFromUniformGrid(2, 2, voxels));
+  // shear the cubes into parallelepipeds: x += 0.5 y
+  for (int vi = 0; vi < source->getNumVertices(); vi++) {
+    Vec3d p = source->getVertex(vi);
+    p[0] += 0.5 * (p[1] + 0.5);
+    source->setVertex(vi, p);
+  }
+
+  int element = 0;
+  const Vec3d query = source->getElementCenter(element);
+  for (int mode : { 0, 1 }) {
+    SCOPED_TRACE(mode);
+    source->setParallelepipedMode(mode);
+    double expected[8];
+    source->computeBarycentricWeights(element, query, expected);
+
+    // build the submesh in memory that holds stale bytes, as reused heap memory does
+    // (volatile, so that the compiler cannot drop the stores before the constructor)
+    for (unsigned char fill : { 0x00, 0xA5 }) {
+      SCOPED_TRACE(int(fill));
+      alignas(CubicMeshProbe) unsigned char storage[sizeof(CubicMeshProbe)];
+      volatile unsigned char *bytes = storage;
+      for (size_t i = 0; i < sizeof(storage); i++)
+        bytes[i] = fill;
+      CubicMeshProbe *submesh = new (storage) CubicMeshProbe(*source, 1, &element);
+      EXPECT_EQ(submesh->getParallelepipedMode(), mode);
+
+      double weights[8];
+      submesh->computeBarycentricWeights(0, query, weights);
+      for (int j = 0; j < 8; j++)
+        EXPECT_NEAR(weights[j], expected[j], 1e-12) << j;
+      submesh->~CubicMeshProbe();
+    }
   }
 }

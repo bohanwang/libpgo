@@ -159,12 +159,12 @@ public:
   void setParallelepipedMode(int parallelepipedMode);
 
 protected:
-  double cubeSize;
-  double invCubeSize;
+  double cubeSize = 0.0;
+  double invCubeSize = 0.0;
   CubicMesh(int numElementVertices):
     VolumetricMesh(numElementVertices) {}
   void SetInverseCubeSize();
-  int parallelepipedMode;  // normally this is 0; in advanced usage, it can be 1 (see above)
+  int parallelepipedMode = 0;  // normally this is 0; in advanced usage, it can be 1 (see above)
 
   // computes the normalized location of "pos" inside el
   // when inside the element, one has 0 <= alpha <= 1, 0 <= beta <= 1, 0 <= gamma <= 1
