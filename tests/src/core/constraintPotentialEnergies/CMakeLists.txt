@@ -7,3 +7,8 @@ add_executable(multiVertexPullingPOrder_gtest multiVertexPullingPOrder_gtest.cpp
 target_link_libraries(multiVertexPullingPOrder_gtest PRIVATE GTest::gtest_main constraintPotentialEnergies)
 set_property(TARGET multiVertexPullingPOrder_gtest PROPERTY FOLDER "tests/gtest")
 gtest_discover_tests(multiVertexPullingPOrder_gtest)
+
+add_executable(multiVertexSliding_gtest multiVertexSliding_gtest.cpp)
+target_link_libraries(multiVertexSliding_gtest PRIVATE GTest::gtest_main constraintPotentialEnergies)
+set_property(TARGET multiVertexSliding_gtest PROPERTY FOLDER "tests/gtest")
+gtest_discover_tests(multiVertexSliding_gtest)

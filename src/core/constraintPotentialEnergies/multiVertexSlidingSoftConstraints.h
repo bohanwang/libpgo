@@ -31,6 +31,8 @@ public:
   void setTargetPos(const double *tgt);
   void setNormals(const double *n);
   void setCheckContact(int check) { checkPenetration = check; }
+  // Stores the Hessian without contact checks in hessianConstant. hessian()
+  // evaluates the current coefficients, normals and contact mode itself.
   void computeHessian();
 
   void printErrorInfo(EigenSupport::ConstRefVecXd u) const;
