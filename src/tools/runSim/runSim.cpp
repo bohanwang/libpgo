@@ -30,6 +30,7 @@
 #include "createTriMesh.h"
 #include "finiteDifference.h"
 #include "runSimCliLogging.h"
+#include "runSimStateIO.h"
 #include "runSimFEMSetup.h"
 #include "runSimVolumeMeshIO.h"
 
@@ -625,9 +626,8 @@ try {
       uMat.col(1) = uvel;
       uMat.col(2) = uacc;
 
-      const std::string stateFilename = fmt::format("{}/deform{:04d}.u", outputFolder, framei);
-      if (ES::writeMatrix(stateFilename.c_str(), uMat) != 0)
-        throw std::runtime_error("Failed to save state: " + stateFilename);
+      // A restart reads the latest state file, so never leave one half-written.
+      RunSim::saveStateFile(fmt::format("{}/deform{:04d}.u", outputFolder, framei), uMat);
     }
 
     if (!executedStep)

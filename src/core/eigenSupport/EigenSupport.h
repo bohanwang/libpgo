@@ -484,6 +484,12 @@ int EigenSupport::writeMatrix(const char *filename, const Eigen::PlainObjectBase
     return 1;
   }
 
+  // Buffered data is written on close; a failure there (e.g. a full disk)
+  // leaves a truncated file.
+  outfile.close();
+  if (!outfile)
+    return 1;
+
   return 0;
 }
 

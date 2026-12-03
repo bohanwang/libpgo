@@ -12,6 +12,7 @@
 #include "pgoLogging.h"
 #include "runSimCliLogging.h"
 #include "runSimFEMSetup.h"
+#include "runSimStateIO.h"
 #include "runSimVolumeMeshIO.h"
 #include "simulationMesh.h"
 #include "tetMesh.h"
@@ -615,6 +616,59 @@ TEST(RunShellSimCliLoggingGTest, LogFlagWritesCliOutputNextToConfig)
   ASSERT_TRUE(in.is_open());
   const std::string contents((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
   EXPECT_NE(contents.find("restart-from-u=false"), std::string::npos);
+}
+
+TEST(RunSimStateIOGTest, SaveStateFileWritesAndReplacesTheTarget)
+{
+  ScopedTempDir tempDir;
+  const fs::path target = tempDir.path() / "deform0000.u";
+  const fs::path temporary = tempDir.path() / "deform0000.u.tmp";
+
+  const ES::MXd first = ES::MXd::Random(12, 3);
+  pgo::RunSim::saveStateFile(target, first);
+  EXPECT_EQ(readState(target), first);
+  EXPECT_FALSE(fs::exists(temporary));
+
+  // A temporary file left by a killed run does not get in the way.
+  writeTextFile(temporary, "partial");
+  const ES::MXd second = ES::MXd::Random(12, 3);
+  pgo::RunSim::saveStateFile(target, second);
+  EXPECT_EQ(readState(target), second);
+  EXPECT_FALSE(fs::exists(temporary));
+
+  EXPECT_THROW(pgo::RunSim::saveStateFile(tempDir.path() / "missing" / "deform0000.u", first), std::runtime_error);
+  EXPECT_FALSE(fs::exists(tempDir.path() / "missing"));
+}
+
+TEST(RunSimStateIOGTest, InterruptedOrFailedWritesLeaveThePreviousTargetIntact)
+{
+  ScopedTempDir tempDir;
+  const fs::path target = tempDir.path() / "deform0003.u";
+  const ES::MXd previous = ES::MXd::Random(9, 3);
+  pgo::RunSim::saveStateFile(target, previous);
+
+  // While the new data is being written, the target still holds the complete
+  // previous state: a run killed at this point leaves it readable.
+  const auto writePartially = [&](const fs::path &temporaryPath) {
+    EXPECT_NE(temporaryPath, target);
+    EXPECT_EQ(temporaryPath.parent_path(), target.parent_path());
+    std::ofstream out(temporaryPath, std::ios::binary);
+    out << "trunc";
+    out.close();
+    EXPECT_EQ(readState(target), previous);
+    return false;
+  };
+  EXPECT_THROW(pgo::RunSim::writeFileAtomically(target, writePartially), std::runtime_error);
+  EXPECT_EQ(readState(target), previous);
+  EXPECT_FALSE(fs::exists(tempDir.path() / "deform0003.u.tmp"));
+
+  const auto writeAndThrow = [](const fs::path &temporaryPath) -> bool {
+    std::ofstream(temporaryPath) << "trunc";
+    throw std::logic_error("writer failed");
+  };
+  EXPECT_THROW(pgo::RunSim::writeFileAtomically(target, writeAndThrow), std::logic_error);
+  EXPECT_EQ(readState(target), previous);
+  EXPECT_FALSE(fs::exists(tempDir.path() / "deform0003.u.tmp"));
 }
 
 TEST(RunSimCliLoggingGTest, ResolveConfiguredLogLevelDefaultsToInfo)

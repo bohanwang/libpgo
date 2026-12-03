@@ -21,6 +21,7 @@
 #include "libiglInterface.h"
 #include "CIPC.h"
 #include "runSimCliLogging.h"
+#include "runSimStateIO.h"
 #include "triangleMeshExternalContactHandler.h"
 #include "pointPenetrationEnergy.h"
 
@@ -489,9 +490,8 @@ try {
       uMat.col(0) = u;
       uMat.col(1) = uvel;
       uMat.col(2) = uacc;
-      const std::string stateFilename = fmt::format("{}/deform{:04d}.u", outputFolder, framei);
-      if (ES::writeMatrix(stateFilename.c_str(), uMat) != 0)
-        throw std::runtime_error("Failed to save state: " + stateFilename);
+      // A restart reads the latest state file, so never leave one half-written.
+      RunSim::saveStateFile(fmt::format("{}/deform{:04d}.u", outputFolder, framei), uMat);
 
       if (framei % frameGap == 0) {
         psurf.noalias() = surfaceRestPositions + usurf;

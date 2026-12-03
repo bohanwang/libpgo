@@ -10,6 +10,7 @@
 #include "pgoLogging.h"
 #include "runIPCSimSetup.h"
 #include "runSimCliLogging.h"
+#include "runSimStateIO.h"
 #include "scopedProfileSection.h"
 
 #include <argparse/argparse.hpp>
@@ -306,9 +307,8 @@ int main(int argc, char *argv[])
       uMat.col(0) = u;
       uMat.col(1) = uvel;
       uMat.col(2) = uacc;
-      const std::string stateFilename = fmt::format("{}/deform{:04d}.u", outputFolder.string(), framei);
-      if (ES::writeMatrix(stateFilename.c_str(), uMat) != 0)
-        throw std::runtime_error("Failed to save state: " + stateFilename);
+      // A restart reads the latest state file, so never leave one half-written.
+      RunSim::saveStateFile(outputFolder / fmt::format("deform{:04d}.u", framei), uMat);
 
       if (framei % frameGap == 0) {
         Mesh::TriMeshGeo mesh = context.surfaceMesh;
