@@ -313,19 +313,29 @@ void PrescribedPrincipleStressConstraintFunctions::hessian(ES::ConstRefVecXd x, 
     ES::M3d U, V;
     computePrincipalStresses(P, F, S, U, V);
 
+    // The SVD derivatives give the second derivative of S along one direction,
+    // D2S[dP, dP]; the mixed ones follow by polarization:
+    // D2S[e_i, e_j] = (D2S[e_i + e_j, e_i + e_j] - D2S[e_i, e_i] - D2S[e_j, e_j]) / 2
+    const ES::M3d zero = ES::M3d::Zero();
+    auto derivativesAlong = [&](const ES::M3d &dP, ES::V3d &dS, ES::V3d &d2S) {
+      NonlinearOptimization::SVDDerivatives::unorderedSquareMatrixSVD3Derivatices(P, S, U, V,
+        dP, dS, nullptr, nullptr, &zero, &d2S);
+    };
+
     ES::V3d d2SdPidPj[9][9], dSdPi[9];
     for (int i = 0; i < 9; i++) {
-      for (int j = 0; j < 9; j++) {
-        ES::M3d dP;
-        dP.setZero();
+      ES::M3d dP = ES::M3d::Zero();
+      dP.data()[i] = 1.0;
+      derivativesAlong(dP, dSdPi[i], d2SdPidPj[i][i]);
+    }
+    for (int i = 0; i < 9; i++) {
+      for (int j = i + 1; j < 9; j++) {
+        ES::M3d dP = ES::M3d::Zero();
         dP.data()[i] = 1.0;
-
-        ES::M3d d2P;
-        d2P.setZero();
-
-        NonlinearOptimization::SVDDerivatives::unorderedSquareMatrixSVD3Derivatices(P, S, U, V,
-          dP, dSdPi[i], nullptr, nullptr,
-          &d2P, &d2SdPidPj[i][j]);
+        dP.data()[j] = 1.0;
+        ES::V3d dS, d2S;
+        derivativesAlong(dP, dS, d2S);
+        d2SdPidPj[i][j] = d2SdPidPj[j][i] = 0.5 * (d2S - d2SdPidPj[i][i] - d2SdPidPj[j][j]);
       }
     }
 

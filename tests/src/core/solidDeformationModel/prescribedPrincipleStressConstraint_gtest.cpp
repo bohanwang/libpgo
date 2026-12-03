@@ -317,3 +317,32 @@ TEST(PrescribedPrincipleStressConstraintGTest, SymmetricStressIsContinuousAndMat
     EXPECT_LT((e.J.col(i) - fd).norm(), 1e-6 * (1 + fd.norm())) << "dof " << i;
   }
 }
+
+TEST(PrescribedPrincipleStressConstraintGTest, HessianMatchesFiniteDifferencesForALinearMaterial)
+{
+  pgo::Logging::init();
+  // P is linear in x for the linear material, so the term the Hessian leaves
+  // out, dS/dP d2P/dx2, vanishes and the Hessian must match the Jacobian's
+  // finite differences.
+  const auto mesh = makeTwoTetMesh();
+  const auto dmm = makeManager(*mesh, DeformationModelPlasticMaterial::VOLUMETRIC_DOF0, DeformationModelElasticMaterial::LINEAR);
+  const ES::VXd x = deformedPositions();
+  constexpr int dofStart = 2;
+
+  const Evaluation e = evaluate(*dmm, { 0, 1 }, dofStart, x);
+  const ES::VXd lambda = ES::VXd::LinSpaced(6, 1.0, 2.0);  // the multipliers evaluate() uses
+  constexpr double h = 1e-6;
+  ES::MXd fd(15, 15);
+  for (int i = 0; i < 15; i++) {
+    ES::VXd xp = x, xm = x;
+    xp[i] += h;
+    xm[i] -= h;
+    const ES::MXd dJ = (evaluate(*dmm, { 0, 1 }, dofStart, xp).J - evaluate(*dmm, { 0, 1 }, dofStart, xm).J) / (2 * h);
+    fd.col(i) = (dJ.transpose() * lambda).segment(dofStart, 15);
+  }
+  const ES::MXd H = e.H.block(dofStart, dofStart, 15, 15);
+  ASSERT_GT(fd.norm(), 0);
+  EXPECT_LT((H - fd).norm(), 1e-6 * fd.norm()) << "H:\n"
+                                               << H << "\nfinite differences:\n"
+                                               << fd;
+}
