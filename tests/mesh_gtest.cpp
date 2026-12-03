@@ -19,6 +19,7 @@
 #include <fstream>
 #include <limits>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace
@@ -758,4 +759,29 @@ TEST(MeshGTest, TriangulatePolygonRobustKeepsDegeneratePolygons)
   ASSERT_EQ(quad.size(), 2u);
   EXPECT_EQ(quad[0], Vec3i(1, 2, 3));
   EXPECT_EQ(quad[1], Vec3i(1, 3, 4));
+}
+
+TEST(MeshGTest, CollisionInfoClosestTriangleQueryReturnsWeightsOfTheClosestPoint)
+{
+  const TriMeshGeo mesh = makeUnitSquareMesh();
+  TriMeshBVTree tree;
+  tree.buildByInertiaPartition(mesh.ref());
+  std::vector<TriangleWithCollisionInfo> triangles;
+  for (int t = 0; t < mesh.numTriangles(); t++)
+    triangles.emplace_back(mesh.pos(t, 0), mesh.pos(t, 1), mesh.pos(t, 2));
+
+  std::vector<std::tuple<double, double, int>> nodeStack;
+  for (const Vec3d &q : makeQueryLattice(Vec3d(-1, -1, -1), Vec3d(2, 2, 1), 9)) {
+    const auto got = tree.closestTriangleQuery(triangles.data(), q, nodeStack);
+    const auto reference = tree.closestTriangleQuery(mesh.ref(), q);
+    ASSERT_GE(got.triID, 0);
+    EXPECT_NEAR(got.dist2, reference.dist2, 1e-12) << "q = " << q.transpose();
+    EXPECT_NEAR((got.closestPosition - q).squaredNorm(), got.dist2, 1e-12) << "q = " << q.transpose();
+
+    const Vec3d &w = got.triBaryWeight;
+    EXPECT_NEAR(w.sum(), 1.0, 1e-12);
+    EXPECT_GE(w.minCoeff(), -1e-12) << "q = " << q.transpose() << ", weights " << w.transpose();
+    const Vec3d fromWeights = w[0] * mesh.pos(got.triID, 0) + w[1] * mesh.pos(got.triID, 1) + w[2] * mesh.pos(got.triID, 2);
+    EXPECT_LT((fromWeights - got.closestPosition).norm(), 1e-12) << "q = " << q.transpose() << ", weights " << w.transpose();
+  }
 }

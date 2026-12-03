@@ -924,7 +924,7 @@ TriMeshBVTree::ClosestTriangleQueryResult TriMeshBVTree::closestTriangleQuery(co
   if (ret.triID >= 0) {
     const auto &tri = triangles[ret.triID];
     ret.closestPosition = getClosestPointToTriangleWithFeature(queryPosition, tri[0], tri[1], tri[2], ret.feature);
-    ret.triBaryWeight = getBarycentricWeightProjectedOnTrianglePlane(queryPosition, tri[0], tri[1], tri[2]);
+    ret.triBaryWeight = getBarycentricWeightProjectedOnTrianglePlane(ret.closestPosition, tri[0], tri[1], tri[2]);
   }
   return ret;
 }
