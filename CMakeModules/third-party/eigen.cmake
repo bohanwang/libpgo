@@ -6,32 +6,32 @@ else()
   set(BUILD_EXAMPLES OFF CACHE BOOL "eigen build examples" FORCE)
   set(EIGEN_BUILD_CMAKE_PACKAGE ON CACHE BOOL "eigen build cmake package" FORCE)
 
+  # Eigen registers its build tree in the user package registry
+  # (~/.cmake/packages) by default. Other projects' configures then pick that
+  # tree up, together with the interface settings libpgo adds below (MKL), and
+  # break when it changes or disappears. Neither export to nor search the
+  # registry; an installed Eigen is still used when it is new enough.
+  set(CMAKE_EXPORT_PACKAGE_REGISTRY OFF)
+  set(CMAKE_EXPORT_NO_PACKAGE_REGISTRY ON)
+
   include(FetchContent)
   FetchContent_Declare(
     Eigen3
-    URL https://gitlab.com/libeigen/eigen/-/archive/3.4.0/eigen-3.4.0.tar.gz
-    # GIT_REPOSITORY https://gitlab.com/libeigen/eigen.git
-    # GIT_TAG fb2fca90be39783f76ba05b521360afeeda265f2
+    URL https://gitlab.com/libeigen/eigen/-/archive/5.0.1/eigen-5.0.1.tar.gz
+    URL_HASH SHA256=e9c326dc8c05cd1e044c71f30f1b2e34a6161a3b6ecf445d56b53ff1669e3dec
     EXCLUDE_FROM_ALL
     DOWNLOAD_EXTRACT_TIMESTAMP ON
-    FIND_PACKAGE_ARGS NAMES Eigen3
+    FIND_PACKAGE_ARGS 5.0.1 NAMES Eigen3 NO_CMAKE_PACKAGE_REGISTRY
   )
 
-  # Eigen 3.4 configures its optional BLAS target even when BUILD_TESTING is
-  # off. On Windows, CheckLanguage can pick up an unrelated MinGW gfortran from
-  # PATH and then fail to combine it with MSVC. libpgo does not use Eigen's
-  # BLAS target, so suppress only that probe unless Fortran was set explicitly.
-  if(WIN32 AND NOT DEFINED CMAKE_Fortran_COMPILER)
-    set(CMAKE_Fortran_COMPILER NOTFOUND)
-    set(_pgo_suppressed_eigen_fortran_probe TRUE)
-  endif()
+  # Report the release version; otherwise Eigen appends "-dev" and the
+  # revision of the enclosing (libpgo) git repository.
+  set(EIGEN_PRERELEASE_VERSION "")
+  set(EIGEN_BUILD_VERSION "")
 
+  # As a subproject, Eigen 5 builds none of its tests, BLAS or LAPACK, so it
+  # no longer probes for a Fortran compiler.
   FetchContent_MakeAvailable(Eigen3)
-
-  if(_pgo_suppressed_eigen_fortran_probe)
-    unset(CMAKE_Fortran_COMPILER)
-    unset(_pgo_suppressed_eigen_fortran_probe)
-  endif()
 
   message(STATUS "Done.")
 endif()
