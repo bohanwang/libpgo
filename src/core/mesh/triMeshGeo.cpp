@@ -501,7 +501,7 @@ std::vector<Vec3i> triangulatePolygonRobust(const std::vector<int> &polygon)
   if (polygon.size() == 2)
     return { Vec3i(polygon[0], polygon[1], polygon[1]) };
   if (polygon.size() == 1)
-    return { Vec3i(polygon[0]) };
+    return { Vec3i::Constant(polygon[0]) };
   return {};
 }
 

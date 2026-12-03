@@ -743,3 +743,19 @@ TEST(MeshGTest, TetBoundaryFacesAreTheUnsharedFacesFacingOutward)
   std::sort(seen.begin(), seen.end());
   EXPECT_TRUE(std::adjacent_find(seen.begin(), seen.end()) == seen.end());
 }
+
+TEST(MeshGTest, TriangulatePolygonRobustKeepsDegeneratePolygons)
+{
+  using pgo::Mesh::triangulatePolygonRobust;
+  EXPECT_TRUE(triangulatePolygonRobust({}).empty());
+  const std::vector<Vec3i> point = triangulatePolygonRobust({ 7 });
+  ASSERT_EQ(point.size(), 1u);
+  EXPECT_EQ(point[0], Vec3i(7, 7, 7));
+  const std::vector<Vec3i> segment = triangulatePolygonRobust({ 7, 9 });
+  ASSERT_EQ(segment.size(), 1u);
+  EXPECT_EQ(segment[0], Vec3i(7, 9, 9));
+  const std::vector<Vec3i> quad = triangulatePolygonRobust({ 1, 2, 3, 4 });
+  ASSERT_EQ(quad.size(), 2u);
+  EXPECT_EQ(quad[0], Vec3i(1, 2, 3));
+  EXPECT_EQ(quad[1], Vec3i(1, 3, 4));
+}
