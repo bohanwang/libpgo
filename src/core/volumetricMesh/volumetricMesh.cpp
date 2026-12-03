@@ -2194,7 +2194,12 @@ int VolumetricMesh::saveInterpolationWeights(const char *filename, int numTarget
     fprintf(fout, "\n");
   }
 
-  fclose(fout);
+  // buffered data is written out at fclose, so a full disk may only show up there
+  const bool writeFailed = ferror(fout) != 0;
+  if (fclose(fout) != 0 || writeFailed) {
+    printf("Error: could not write to %s.\n", filename);
+    return 1;
+  }
   return 0;
 }
 
@@ -2207,9 +2212,11 @@ int VolumetricMesh::saveInterpolationWeightsBinary(const char *filename, int num
   }
 
   int code = saveInterpolationWeightsBinary(fout, numTargetLocations, numElementVertices_, vertices_, weights);
-  fclose(fout);
+  // buffered data is written out at fclose, so a full disk may only show up there
+  if (fclose(fout) != 0)
+    code = 1;
   if (code != 0)
-    printf("Error reading from file %s.\n", filename);
+    printf("Error: could not write to %s.\n", filename);
   return code;
 }
 

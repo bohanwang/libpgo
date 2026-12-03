@@ -132,6 +132,25 @@ TEST(VolumetricMeshGTest, SavesReportWriteErrors)
   EXPECT_NE(mesh.save((tempDir.path() / "full.veg").string().c_str()), 0);
 }
 
+TEST(VolumetricMeshGTest, InterpolationWeightSavesReportWriteErrors)
+{
+  ScopedTempDir tempDir;
+  const int vertices[4] = { 0, 1, 2, 3 };
+  const double weights[4] = { 0.25, 0.25, 0.25, 0.25 };
+  ASSERT_EQ(VolumetricMesh::saveInterpolationWeights((tempDir.path() / "good.interp").string().c_str(), 1, 4, vertices, weights), 0);
+  ASSERT_EQ(VolumetricMesh::saveInterpolationWeightsBinary((tempDir.path() / "good.interpb").string().c_str(), 1, 4, vertices, weights), 0);
+  EXPECT_NE(VolumetricMesh::saveInterpolationWeights((tempDir.path() / "missing" / "bad.interp").string().c_str(), 1, 4, vertices, weights), 0);
+
+  // a device that accepts the open but fails every write; these weights fit
+  // in the stdio buffer, so the failure only shows when the file is closed
+  if (!fs::exists("/dev/full"))
+    GTEST_SKIP() << "no /dev/full";
+  const fs::path full = tempDir.path() / "full.interp";
+  fs::create_symlink("/dev/full", full);
+  EXPECT_NE(VolumetricMesh::saveInterpolationWeights(full.string().c_str(), 1, 4, vertices, weights), 0);
+  EXPECT_NE(VolumetricMesh::saveInterpolationWeightsBinary(full.string().c_str(), 1, 4, vertices, weights), 0);
+}
+
 TEST(VolumetricMeshGTest, MaterialLinesWithMissingFieldsAreRejected)
 {
   ScopedTempDir tempDir;
