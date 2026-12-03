@@ -2617,18 +2617,29 @@ void VolumetricMesh::addMaterial(const Material *material, const Set &newSet, bo
   // we have to be careful here: if previously the entire mesh is in default set: allElements,
   // adding a new set will invalidate the elements that are previously in allElements
   // a newSet is needed to cover those elements
+  // (except the ones in newSet: they now belong to the new region only; an
+  // element in two regions has its mass counted twice)
   std::set<int> restSet;
   for (int i = 0; i < numElements; i++)
-    if (eleCovered[i] == false)  // this element is covered only by allElements
+    if (eleCovered[i] == false && newElements.count(i) == 0)  // this element is covered only by allElements
       restSet.insert(i);
-  if (restSet.size() > 0)
+
+  // a region on allElements must move to restElements even when that is
+  // empty, or it keeps the elements of newSet
+  bool allElementsHasRegion = false;
+  for (int i = 0; i < numRegions; i++)
+    if (regions[i].getSetIndex() == 0)
+      allElementsHasRegion = true;
+
+  const bool addRestSet = restSet.size() > 0 || allElementsHasRegion;
+  if (addRestSet)
     numSets++;
 
   // add the new Set
   numSets++;
   sets.resize(numSets);
   sets[numSets - 1] = Set(newSet);
-  if (restSet.size() > 0)
+  if (addRestSet)
     sets[numSets - 2] = Set("restElements", restSet);
 
   // create a new Region
@@ -2636,7 +2647,7 @@ void VolumetricMesh::addMaterial(const Material *material, const Set &newSet, bo
   regions.resize(numRegions);
   regions[numRegions - 1] = Region(numMaterials - 1, numSets - 1);
 
-  if (restSet.size() > 0) {
+  if (addRestSet) {
     // first find the material that used for allElements
     for (int i = 0; i < numRegions - 1; i++)
       if (regions[i].getSetIndex() == 0)  // this is the index of the allElements set

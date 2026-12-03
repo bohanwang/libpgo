@@ -231,3 +231,85 @@ TEST(VolumetricMeshGTest, GeneratingInterpolationWeightsDoesNotLeak)
   EXPECT_LT(heapInUse() - before, 1000000ll);
 }
 #endif
+
+namespace
+{
+// Two tets sharing a face; both start in the default "allElements" region.
+TetMesh makeTwoTetMesh(double density)
+{
+  const std::vector<Vec3d> vertices = { Vec3d(0, 0, 0), Vec3d(1, 0, 0), Vec3d(0, 1, 0), Vec3d(0, 0, 1), Vec3d(1, 1, 1) };
+  const std::vector<Vec4i> elements = { Vec4i(0, 1, 2, 3), Vec4i(1, 2, 3, 4) };
+  return TetMesh(vertices, elements, 1e6, 0.4, density);
+}
+
+// Number of regions whose set contains each element.
+std::vector<int> regionCountPerElement(const VolumetricMesh &mesh)
+{
+  std::vector<int> count(mesh.getNumElements(), 0);
+  for (int r = 0; r < mesh.getNumRegions(); r++)
+    for (int el : mesh.getSet(mesh.getRegion(r).getSetIndex()).getElements())
+      count[el]++;
+  return count;
+}
+
+double inertiaMass(const VolumetricMesh &mesh)
+{
+  double mass = 0;
+  Vec3d centerOfMass;
+  Mat3d inertiaTensor;
+  mesh.getInertiaParameters(mass, centerOfMass, inertiaTensor);
+  return mass;
+}
+}  // namespace
+
+TEST(VolumetricMeshGTest, AddMaterialAssignsEachElementToExactlyOneRegion)
+{
+  const VolumetricMesh::ENuMaterial hard("hard", 3000.0, 1e8, 0.4);
+
+  // part of the mesh: element 1 moves to the new material, element 0 keeps the old one
+  {
+    TetMesh mesh = makeTwoTetMesh(1000.0);
+    const double v0 = mesh.getElementVolume(0), v1 = mesh.getElementVolume(1);
+    ASSERT_NEAR(mesh.getMass(), 1000.0 * (v0 + v1), 1e-12);
+
+    VolumetricMesh::Set set("hardSet");
+    set.insert(1);
+    mesh.addMaterial(&hard, set, true, true);
+
+    EXPECT_EQ(regionCountPerElement(mesh), std::vector<int>({ 1, 1 }));
+    EXPECT_DOUBLE_EQ(mesh.getElementMaterial(0)->getDensity(), 1000.0);
+    EXPECT_DOUBLE_EQ(mesh.getElementMaterial(1)->getDensity(), 3000.0);
+    // getMass() sums over regions; an element in two regions was counted twice
+    EXPECT_NEAR(mesh.getMass(), 1000.0 * v0 + 3000.0 * v1, 1e-12);
+    EXPECT_NEAR(inertiaMass(mesh), 1000.0 * v0 + 3000.0 * v1, 1e-12);
+
+    // the regions written to disk give the same mesh back
+    ScopedTempDir tempDir;
+    const fs::path path = tempDir.path() / "two-materials.veg";
+    ASSERT_EQ(mesh.saveToAscii(path.string().c_str()), 0);
+    TetMesh loaded(path.string().c_str(), VolumetricMesh::ASCII, 0);
+    EXPECT_EQ(regionCountPerElement(loaded), std::vector<int>({ 1, 1 }));
+    EXPECT_NEAR(loaded.getMass(), 1000.0 * v0 + 3000.0 * v1, 1e-12);
+    EXPECT_DOUBLE_EQ(loaded.getElementMaterial(1)->getDensity(), 3000.0);
+  }
+
+  // the whole mesh: the old material is left without elements
+  for (bool removeEmpty : { true, false }) {
+    SCOPED_TRACE(removeEmpty);
+    TetMesh mesh = makeTwoTetMesh(1000.0);
+    const double volume = mesh.getElementVolume(0) + mesh.getElementVolume(1);
+
+    VolumetricMesh::Set set("hardSet");
+    set.insert(0);
+    set.insert(1);
+    mesh.addMaterial(&hard, set, removeEmpty, removeEmpty);
+
+    EXPECT_EQ(regionCountPerElement(mesh), std::vector<int>({ 1, 1 }));
+    EXPECT_NEAR(mesh.getMass(), 3000.0 * volume, 1e-12);
+    EXPECT_NEAR(inertiaMass(mesh), 3000.0 * volume, 1e-12);
+    if (removeEmpty) {
+      EXPECT_EQ(mesh.getNumMaterials(), 1);
+      EXPECT_EQ(mesh.getNumRegions(), 1);
+    }
+  }
+}
