@@ -126,6 +126,8 @@ public:
   //  4: edge among 12
   //  5: edge among 20
   //  6: the face itself
+  // Degenerate triangles (collinear or repeated vertices) are measured as the union of their edges,
+  // so they never report feature 6.
   double distanceToPoint2(const Vec3d &point, int *closestFeature, double *alpha = nullptr, double *beta = nullptr, double *gamma = nullptr) const;  // also returns the barycentric coordinates of the closest point
   inline double distanceToPoint2(const Vec3d &point) const
   {
@@ -143,6 +145,10 @@ protected:
 
   int permutation[6];  // used internally so that first triangle edge is always the longest
   // transformation(x) equals Q * x + x0;
+
+  // true if the triangle is too thin for the planar frame above (zero or roundoff-dominated normal);
+  // distanceToPoint2 then measures the distance to its edges
+  bool degenerate = true;
 
   void ComputeCollisionInfo();
 };

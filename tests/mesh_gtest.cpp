@@ -2,10 +2,16 @@
 
 #include "boundingVolumeTree.h"
 #include "geometryQuery.h"
+#include "initPredicates.h"
+#include "pointInsideOutsideQuery.h"
+#include "triangle.h"
 #include "triMeshGeo.h"
 #include "triMeshNeighbor.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 namespace
@@ -97,4 +103,133 @@ TEST(MeshGTest, QueriesClosestTriangleWithBVTree)
   EXPECT_NEAR(result.triBaryWeight[0], 0.25, 1e-12);
   EXPECT_NEAR(result.triBaryWeight[1], 0.5, 1e-12);
   EXPECT_NEAR(result.triBaryWeight[2], 0.25, 1e-12);
+}
+
+namespace
+{
+using pgo::Mesh::TriangleWithCollisionInfo;
+
+// exact squared distance to the union of the three edges
+double bruteForceSquaredDistanceToEdges(const Vec3d &q, const Vec3d v[3])
+{
+  double best = std::numeric_limits<double>::infinity();
+  for (int e = 0; e < 3; e++)
+    best = std::min(best, pgo::Mesh::getSquaredDistanceToLineSegment(q, v[e], v[(e + 1) % 3]));
+  return best;
+}
+
+std::vector<Vec3d> makeQueryLattice(const Vec3d &lo, const Vec3d &hi, int n)
+{
+  std::vector<Vec3d> points;
+  for (int i = 0; i < n; i++)
+    for (int j = 0; j < n; j++)
+      for (int k = 0; k < n; k++) {
+        const Vec3d t((i + 0.5) / n, (j + 0.5) / n, (k + 0.5) / n);
+        points.emplace_back(lo + t.cwiseProduct(hi - lo));
+      }
+  return points;
+}
+
+// distance, closest feature and barycentric weights must describe the same point
+void expectConsistentTriangleQuery(const TriangleWithCollisionInfo &tri, const Vec3d v[3], const Vec3d &q, double expectedDist2)
+{
+  int feature = -1;
+  double w[3] = { -1, -1, -1 };
+  const double dist2 = tri.distanceToPoint2(q, &feature, &w[0], &w[1], &w[2]);
+  const double tol = 1e-12 * (1.0 + expectedDist2);
+  ASSERT_NEAR(dist2, expectedDist2, tol) << "q = " << q.transpose();
+  ASSERT_GE(feature, 0);
+  ASSERT_LE(feature, 6);
+  EXPECT_NEAR(w[0] + w[1] + w[2], 1.0, 1e-12);
+  const Vec3d fromWeights = w[0] * v[0] + w[1] * v[1] + w[2] * v[2];
+  EXPECT_NEAR((q - fromWeights).squaredNorm(), dist2, 1e-9 * (1.0 + dist2)) << "q = " << q.transpose();
+  const Vec3d fromFeature = pgo::Mesh::getClosestPointToTriangleWithFeature(q, v[0], v[1], v[2], feature);
+  EXPECT_NEAR((q - fromFeature).squaredNorm(), dist2, 1e-9 * (1.0 + dist2)) << "q = " << q.transpose() << " feature " << feature;
+}
+}  // namespace
+
+TEST(MeshGTest, CollisionInfoTriangleMeasuresDegenerateTrianglesExactly)
+{
+  {
+    const TriangleWithCollisionInfo collinear(Vec3d(0, 0, 0), Vec3d(1, 0, 0), Vec3d(0.5, 0, 0));
+    int feature = -1;
+    double a = -1, b = -1, c = -1;
+    EXPECT_DOUBLE_EQ(collinear.distanceToPoint2(Vec3d(0.5, 5, 0), &feature, &a, &b, &c), 25.0);
+    EXPECT_NE(feature, 6);
+    const Vec3d closest = a * Vec3d(0, 0, 0) + b * Vec3d(1, 0, 0) + c * Vec3d(0.5, 0, 0);
+    EXPECT_NEAR((closest - Vec3d(0.5, 0, 0)).norm(), 0.0, 1e-15);
+    EXPECT_DOUBLE_EQ(collinear.distanceToPoint2(Vec3d(3, 0, 4)), 4.0 + 16.0);
+  }
+  {
+    const TriangleWithCollisionInfo repeated(Vec3d(0, 0, 0), Vec3d(1, 0, 0), Vec3d(1, 0, 0));
+    EXPECT_DOUBLE_EQ(repeated.distanceToPoint2(Vec3d(0.5, 0, 7)), 49.0);
+  }
+  {
+    const TriangleWithCollisionInfo point(Vec3d(1, 2, 3), Vec3d(1, 2, 3), Vec3d(1, 2, 3));
+    int feature = -1;
+    double a = -1, b = -1, c = -1;
+    EXPECT_DOUBLE_EQ(point.distanceToPoint2(Vec3d(1, 2, 5), &feature, &a, &b, &c), 4.0);
+    EXPECT_GE(feature, 0);
+    EXPECT_LE(feature, 5);
+    EXPECT_DOUBLE_EQ(a + b + c, 1.0);
+  }
+
+  // collinear triangles in every vertex order, off-axis, with repeated
+  // vertices, and a sliver whose normal is pure rounding error
+  const Vec3d dir = Vec3d(0.3, -0.8, 0.52).normalized();
+  const Vec3d o(0.1, 0.2, -0.3);
+  const std::vector<std::array<Vec3d, 3>> triangles = {
+    { o, o + 2.0 * dir, o + 0.7 * dir },
+    { o + 0.7 * dir, o, o + 2.0 * dir },
+    { o + 2.0 * dir, o + 0.7 * dir, o },
+    { o, o + 2.0 * dir, o + 2.0 * dir },
+    { o, o, o + 2.0 * dir },
+    { o, o + 2.0 * dir, o + 1.0 * dir + Vec3d(1e-17, -1e-17, 0.0) },
+  };
+  for (const auto &t : triangles) {
+    const Vec3d v[3] = { t[0], t[1], t[2] };
+    const TriangleWithCollisionInfo tri(v[0], v[1], v[2]);
+    for (const Vec3d &q : makeQueryLattice(Vec3d(-2, -3, -2), Vec3d(2, 2, 2), 9))
+      expectConsistentTriangleQuery(tri, v, q, bruteForceSquaredDistanceToEdges(q, v));
+  }
+}
+
+TEST(MeshGTest, CollisionInfoTriangleMatchesExactDistanceForRegularTriangles)
+{
+  const std::vector<std::array<Vec3d, 3>> triangles = {
+    { Vec3d(0, 0, 0), Vec3d(1, 0, 0), Vec3d(0, 1, 0) },
+    { Vec3d(0.2, -0.1, 0.4), Vec3d(1.3, 0.5, -0.2), Vec3d(-0.4, 0.9, 0.7) },
+    { Vec3d(0, 0, 0), Vec3d(1, 0, 0), Vec3d(0.5, 1e-4, 0) },  // thin but not degenerate
+  };
+  for (const auto &t : triangles) {
+    const Vec3d v[3] = { t[0], t[1], t[2] };
+    const TriangleWithCollisionInfo tri(v[0], v[1], v[2]);
+    for (const Vec3d &q : makeQueryLattice(Vec3d(-1, -1, -1), Vec3d(2, 2, 2), 9))
+      expectConsistentTriangleQuery(tri, v, q, pgo::Mesh::getSquaredDistanceToTriangle(q, v[0], v[1], v[2]));
+  }
+}
+
+TEST(MeshGTest, InsideOutsideQueryIgnoresZeroAreaSliver)
+{
+  pgo::Mesh::initPredicates();
+
+  // unit tet with its bottom face split at M, plus the zero-area sliver (A, M, B)
+  const Vec3d A(0, 0, 0), B(1, 0, 0), C(0, 1, 0), D(0, 0, 1), M(0.5, 0, 0);
+  const TriMeshGeo mesh({ A, B, C, D, M },
+    { Vec3i(1, 2, 3), Vec3i(0, 3, 2), Vec3i(0, 1, 3), Vec3i(0, 2, 4), Vec3i(2, 1, 4), Vec3i(0, 4, 1) });
+  pgo::Mesh::PointInsideOutsideQuery query(mesh);
+
+  int wrong = 0, total = 0;
+  for (const Vec3d &p : makeQueryLattice(Vec3d(-1, -1, -1), Vec3d(2, 2, 2), 23)) {
+    const double margin = std::min({ p[0], p[1], p[2], 1.0 - p.sum() });
+    if (std::abs(margin) < 1e-9)
+      continue;
+    const bool inside = margin > 0;
+    if (query.isPointInside(p) != inside)
+      wrong++;
+    total++;
+  }
+  EXPECT_EQ(wrong, 0) << "out of " << total;
+  EXPECT_FALSE(query.isPointInside(Vec3d(0.5, 0.5, -0.5)));
+  EXPECT_TRUE(query.isPointInside(Vec3d(0.2, 0.2, 0.2)));
 }

@@ -50,6 +50,43 @@
 
 namespace pgo::Mesh
 {
+namespace
+{
+// A triangle whose height over its longest edge is below this fraction of
+// that edge is treated as degenerate by TriangleWithCollisionInfo. Below it
+// the rounding error in the cross product dominates the computed normal (the
+// planar frame loses about eps / ratio of accuracy), while measuring the
+// distance to the edges instead is off by at most the height.
+constexpr double kDegenerateTriangleRelativeHeight = 1e-8;
+
+// Exact squared distance to a degenerate (collinear or repeated-vertex)
+// triangle: the union of its three edges. The closest feature (0-2 vertex,
+// 3-5 edge 01/12/20) and the barycentric weights describe the returned
+// closest point, as in TriangleWithCollisionInfo::distanceToPoint2.
+double getSquaredDistanceToDegenerateTriangle(const Vec3d vertex[3], const Vec3d &point, int &feature, double weight[3])
+{
+  double best = 0.0;
+  for (int e = 0; e < 3; e++) {
+    const int i = e;
+    const int j = (e + 1) % 3;
+    const Vec3d edge = vertex[j] - vertex[i];
+    const double len2 = edge.squaredNorm();
+    double t = 0.0;
+    if (len2 > 0.0) {
+      t = std::clamp(edge.dot(point - vertex[i]) / len2, 0.0, 1.0);
+    }
+    const double d2 = (point - (vertex[i] + t * edge)).squaredNorm();
+    if (e == 0 || d2 < best) {
+      best = d2;
+      feature = (t <= 0.0 ? i : (t >= 1.0 ? j : 3 + e));
+      weight[0] = weight[1] = weight[2] = 0.0;
+      weight[i] = 1.0 - t;
+      weight[j] = t;
+    }
+  }
+  return best;
+}
+}  // namespace
 
 bool TriangleBasic::doesIntersectBox(const BoundingBox &bbox) const
 {
@@ -261,11 +298,30 @@ void TriangleWithCollisionInfo::ComputeCollisionInfo()
   sideb = sideLengths[permutation[1]];  // p2-p1
   sidec = sideLengths[permutation[2]];  // p0-p2
 
+  // A collinear or repeated-vertex triangle has no normal: normalized() would
+  // return a zero vector, collapse the frame below onto a line and report
+  // distance 0 for far-away points. Such triangles (and slivers whose normal
+  // is mostly rounding error) are measured against their edges instead.
+  const Vec3d scaledNormal = (p1 - p0).cross(p2 - p0);
+  degenerate = !(scaledNormal.norm() > kDegenerateTriangleRelativeHeight * sidea * sidea);
+  if (degenerate) {
+    Q.setIdentity();
+    x0.setZero();
+    area = 0.0;
+    S1.setZero();
+    S2.setZero();
+    N11.setZero();
+    N12.setZero();
+    N21.setZero();
+    N22.setZero();
+    return;
+  }
+
   Vec3d q1T, q2T, q3T;
 
   q1T = (p1 - p0) / sidea;
 
-  q3T = (p1 - p0).cross(p2 - p0).normalized();
+  q3T = scaledNormal.normalized();
 
   q2T = q3T.cross(q1T);
 
@@ -282,10 +338,6 @@ void TriangleWithCollisionInfo::ComputeCollisionInfo()
   }
   if (sidea < 0) {
     std::cout << "Warning: distance parameter a=" << sidea << " is negative." << std::endl;
-  }
-
-  if (sidea == 0) {
-    std::cout << "Warning: distance parameter a=" << sidea << " is zero. Degenerate triangle?" << std::endl;
   }
 
   y = Q * p1 + x0;
@@ -362,6 +414,17 @@ double TriangleWithCollisionInfo::distanceToPoint2(const Vec3d &point, int *clos
     |            |
 
   */
+
+  if (degenerate) {
+    double weight[3];
+    const double dist2 = getSquaredDistanceToDegenerateTriangle(vertex, point, *closestFeature, weight);
+    if (alpha && beta && gamma) {
+      *alpha = weight[0];
+      *beta = weight[1];
+      *gamma = weight[2];
+    }
+    return dist2;
+  }
 
   double *barycentricCoordsRaw[3] = { alpha, beta, gamma };
   double *barycentricCoords[3] = {
