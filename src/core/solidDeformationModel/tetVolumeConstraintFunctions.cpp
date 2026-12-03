@@ -13,14 +13,15 @@ copyright to USC,MIT,NUS
 
 #include <tbb/parallel_for.h>
 
+#include <stdexcept>
+
 using namespace pgo;
 using namespace pgo::SolidDeformationModel;
 namespace ES = pgo::EigenSupport;
 
 TetVolumeConstraintFunctions::TetVolumeConstraintFunctions(const SimulationMesh *tm, int nAll, const ES::VXd *rp, const ES::M3Xd *DmInvIn):
-  NonlinearOptimization::ConstraintFunctions(nAll)
+  NonlinearOptimization::ConstraintFunctions(nAll), tetMesh(tm), restPosition(rp)
 {
-  tetMesh = tm;
   nele = tetMesh->getNumElements();
 
   if (DmInvIn) {
@@ -43,10 +44,6 @@ TetVolumeConstraintFunctions::TetVolumeConstraintFunctions(const SimulationMesh 
 
       TetMeshDeformationModel::compute_dF_dx(DmInv.data() + ei * 9, dFdx[ei].data());
     }
-  }
-
-  if (rp) {
-    restPosition = rp;
   }
 
   std::vector<ES::TripletD> entries;
@@ -117,7 +114,11 @@ TetVolumeConstraintFunctions::~TetVolumeConstraintFunctions()
 
 void TetVolumeConstraintFunctions::setDmInv(const ES::M3Xd &DmInv_)
 {
+  if (DmInv_.cols() != nele * 3)
+    throw std::invalid_argument("TetVolumeConstraintFunctions: DmInv must have 3 columns per element.");
+
   DmInv = DmInv_;
+  dFdx.assign(nele, ES::M9x12d::Zero());
   for (int ei = 0; ei < nele; ei++) {
     TetMeshDeformationModel::compute_dF_dx(DmInv.data() + ei * 9, dFdx[ei].data());
   }

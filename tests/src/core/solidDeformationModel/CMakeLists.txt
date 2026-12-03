@@ -50,3 +50,8 @@ add_executable(prescribedPrincipleStressConstraint_gtest prescribedPrincipleStre
 target_link_libraries(prescribedPrincipleStressConstraint_gtest PRIVATE GTest::gtest_main solidDeformationModel)
 set_property(TARGET prescribedPrincipleStressConstraint_gtest PROPERTY FOLDER "tests/gtest")
 gtest_discover_tests(prescribedPrincipleStressConstraint_gtest)
+
+add_executable(tetVolumeConstraint_gtest tetVolumeConstraint_gtest.cpp)
+target_link_libraries(tetVolumeConstraint_gtest PRIVATE GTest::gtest_main solidDeformationModel)
+set_property(TARGET tetVolumeConstraint_gtest PROPERTY FOLDER "tests/gtest")
+gtest_discover_tests(tetVolumeConstraint_gtest)
