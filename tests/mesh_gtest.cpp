@@ -11,8 +11,12 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <limits>
+#include <string>
 #include <vector>
 
 namespace
@@ -348,4 +352,65 @@ TEST(MeshGTest, ClosestTetQueryFindsTheContainingTetForEitherOrientation)
     }
     EXPECT_EQ(wrong, 0) << (positive ? "positive" : "negative") << " orientation, out of " << total;
   }
+}
+
+namespace
+{
+// writes an OBJ file into a fresh temporary directory and loads it
+struct ObjLoadResult
+{
+  bool ok = false;
+  TriMeshGeo mesh;
+};
+
+ObjLoadResult loadObjText(const std::string &name, const std::string &text, const TriMeshGeo &initial = TriMeshGeo())
+{
+  const std::filesystem::path dir = std::filesystem::temp_directory_path() /
+    ("libpgo-mesh-gtest-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  std::filesystem::create_directories(dir);
+  const std::filesystem::path path = dir / (name + ".obj");
+  {
+    std::ofstream out(path);
+    out << text;
+  }
+  ObjLoadResult result;
+  result.mesh = initial;
+  result.ok = result.mesh.load(path.string());
+  std::filesystem::remove_all(dir);
+  return result;
+}
+}  // namespace
+
+TEST(MeshGTest, ObjLoaderRejectsOutOfRangeFaceIndices)
+{
+  const std::string vertices = "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\n";
+
+  const ObjLoadResult good = loadObjText("good", vertices + "f 1 2 3\nf 1 -1 2\n");
+  ASSERT_TRUE(good.ok);
+  ASSERT_EQ(good.mesh.numVertices(), 4);
+  ASSERT_EQ(good.mesh.numTriangles(), 2);
+  EXPECT_EQ(good.mesh.tri(0), Vec3i(0, 1, 2));
+  EXPECT_EQ(good.mesh.tri(1), Vec3i(0, 3, 1));
+
+  // quads and polygons are still triangulated
+  const ObjLoadResult quad = loadObjText("quad", vertices + "f 1 2 3 4\n");
+  ASSERT_TRUE(quad.ok);
+  EXPECT_EQ(quad.mesh.numTriangles(), 2);
+  for (int t = 0; t < quad.mesh.numTriangles(); t++)
+    for (int i = 0; i < 3; i++) {
+      EXPECT_GE(quad.mesh.tri(t)[i], 0);
+      EXPECT_LT(quad.mesh.tri(t)[i], 4);
+    }
+
+  for (const std::string &face : { "f 1 2 400\n", "f 1 2 5\n", "f 1 2 -9\n", "f 1 2 3\nf 2 3 400\n", "f 1 2 3 400\n", "f 1 2 3 4 400\n" }) {
+    const ObjLoadResult bad = loadObjText("bad", vertices + face);
+    EXPECT_FALSE(bad.ok) << face;
+  }
+
+  // a rejected file leaves the mesh untouched
+  const ObjLoadResult kept = loadObjText("kept", vertices + "f 1 2 400\n", makeUnitSquareMesh());
+  EXPECT_FALSE(kept.ok);
+  EXPECT_EQ(kept.mesh.numVertices(), 4);
+  EXPECT_EQ(kept.mesh.numTriangles(), 2);
+  EXPECT_EQ(kept.mesh.tri(1), Vec3i(0, 2, 3));
 }
