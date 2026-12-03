@@ -7,12 +7,44 @@
 #include "generateSurfaceMesh.h"
 #include "boundingVolumeTree.h"
 
+#include <cctype>
+#include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 
 using namespace pgo;
 using namespace pgo::AnimationIO;
 namespace ES = EigenSupport;
+
+namespace
+{
+// Parses "embedded,embedding,displacement": exactly three finite numbers,
+// optionally surrounded by spaces.
+bool parseScaleString(const std::string &text, double (&scales)[3])
+{
+  size_t begin = 0;
+  for (int i = 0; i < 3; i++) {
+    const size_t end = (i < 2) ? text.find(',', begin) : text.size();
+    if (end == std::string::npos)
+      return false;
+
+    const std::string field = text.substr(begin, end - begin);
+    const char *start = field.c_str();
+    char *stop = nullptr;
+    scales[i] = std::strtod(start, &stop);
+    if (stop == start)
+      return false;
+    while (std::isspace((unsigned char)*stop))
+      stop++;
+    if (*stop != '\0' || !std::isfinite(scales[i]))
+      return false;
+
+    begin = end + 1;
+  }
+  return true;
+}
+}  // namespace
 
 int AnimationLoader::load(const char *filename)
 try {
@@ -49,8 +81,15 @@ try {
     // See AnimationSequence::scaleString for what the three factors scale.
     double embeddedScale = 1, embeddingScale = 1, displacementScale = 1;
     if (aseq.scaleString.length()) {
-      int ret = std::sscanf(aseq.scaleString.c_str(), "%lf,%lf,%lf", &embeddedScale, &embeddingScale, &displacementScale);
-      PGO_ALOG(ret == 3);
+      double scales[3];
+      if (!parseScaleString(aseq.scaleString, scales)) {
+        SPDLOG_LOGGER_ERROR(Logging::lgr(), "Mesh {}: invalid scale \"{}\"; expected three numbers \"embedded,embedding,displacement\".",
+          aseq.name, aseq.scaleString);
+        return 1;
+      }
+      embeddedScale = scales[0];
+      embeddingScale = scales[1];
+      displacementScale = scales[2];
     }
 
     // driving-mesh rest positions as stored in the file (before scaling)

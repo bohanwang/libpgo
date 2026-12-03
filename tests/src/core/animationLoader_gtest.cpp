@@ -459,3 +459,29 @@ TEST(AnimationLoaderGTest, DisplacementFileCacheIsScaledByTheDisplacementFactorO
   ASSERT_EQ(second.load(configPath.string().c_str()), 0);
   EXPECT_LT((second.sequences()[0].drivingDisplacements - uAll * 3.0).norm(), 1e-12);
 }
+
+TEST(AnimationLoaderGTest, MalformedScaleStringsAreRejected)
+{
+  ScopedTempDir tempDir;
+  const fs::path dir = tempDir.path() / "anim";
+  const fs::path configPath = dir / "anim.json";
+  writeTriangleSequence(dir, 2);
+
+  // three comma-separated numbers load; spaces around them are fine
+  for (const char *scale : { "1,2,1", " 1, 2 ,1 ", "1e0,2.0,1" }) {
+    SCOPED_TRACE(scale);
+    writeTextFile(configPath, triangleConfig(2, std::string(", \"scale\": \"") + scale + "\""));
+    pgo::AnimationIO::AnimationLoader loader;
+    ASSERT_EQ(loader.load(configPath.string().c_str()), 0);
+    EXPECT_NEAR(loader.sequences()[0].drivingDisplacements(3, 1), 0.2, 1e-12);
+  }
+
+  // anything else is an error; it used to log "ret == 3 failed" and load
+  // with whatever factors had been parsed (the rest left at 1)
+  for (const char *scale : { "2", "1,2", "1;2;1", "a,b,c", "1,2,1,4", "1,2,1x", "nan,1,1", "1,inf,1" }) {
+    SCOPED_TRACE(scale);
+    writeTextFile(configPath, triangleConfig(2, std::string(", \"scale\": \"") + scale + "\""));
+    pgo::AnimationIO::AnimationLoader loader;
+    EXPECT_NE(loader.load(configPath.string().c_str()), 0);
+  }
+}
