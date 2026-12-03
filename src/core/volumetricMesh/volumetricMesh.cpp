@@ -43,6 +43,7 @@
 #include <tbb/parallel_for.h>
 
 #include <cfloat>
+#include <climits>
 #include <cstring>
 #include <cassert>
 #include <iostream>
@@ -765,6 +766,37 @@ void VolumetricMesh::loadFromBinaryGeneric(void *binaryInputStream_, elementType
     binaryInputStream = binaryInputStream_;
   }
 
+  // Counts and indices come from the stream and are checked before they are
+  // used. For a seekable file, a count is also checked against the bytes
+  // left, so that a corrupt count cannot make us allocate memory for data
+  // that is not there. (A memory stream has no known size.)
+  long long fileEnd = -1;
+  if (!memoryLoad) {
+    FILE *fin = (FILE *)binaryInputStream;
+    const long start = ftell(fin);
+    if (start >= 0 && fseek(fin, 0, SEEK_END) == 0) {
+      fileEnd = ftell(fin);
+      if (fseek(fin, start, SEEK_SET) != 0)
+        fileEnd = -1;
+    }
+  }
+
+  // count >= 0, count <= maxCount, and count items of at least minItemBytes each fit in the rest of the file
+  auto checkCount = [&](long long count, long long maxCount, long long minItemBytes, const char *what, int errorCode) {
+    if (count < 0 || count > maxCount) {
+      printf("Error in VolumetricMesh::loadFromBinaryGeneric: incorrect %s (%lld).\n", what, count);
+      throw errorCode;
+    }
+
+    if (fileEnd >= 0) {
+      const long pos = ftell((FILE *)binaryInputStream);
+      if (pos >= 0 && count * minItemBytes > fileEnd - pos) {
+        printf("Error in VolumetricMesh::loadFromBinaryGeneric: %s (%lld) is larger than the rest of the file.\n", what, count);
+        throw errorCode;
+      }
+    }
+  };
+
   double version;
   if ((int)genericRead(&version, sizeof(double), 1, binaryInputStream) != 1) {
     printf("Error in VolumetricMesh::loadFromBinaryGeneric: cannot read version.\n");
@@ -798,10 +830,8 @@ void VolumetricMesh::loadFromBinaryGeneric(void *binaryInputStream_, elementType
     throw 0;
   }
 
-  if (numVertices < 0) {
-    printf("Error in VolumetricMesh::loadFromBinaryGeneric: incorrect number of vertices.\n");
-    throw 3;
-  }
+  // 3 coordinates per vertex; 3 * numVertices must fit in an int
+  checkCount(numVertices, INT_MAX / 3, 3 * sizeof(double), "number of vertices", 3);
 
   vertices.resize(numVertices);
 
@@ -833,11 +863,21 @@ void VolumetricMesh::loadFromBinaryGeneric(void *binaryInputStream_, elementType
     throw 5;
   }
 
+  // numElements * numElementVertices must fit in an int
+  checkCount(numElements, INT_MAX / std::max(numElementVertices, 1), sizeof(int) * std::max(numElementVertices, 1), "number of elements", 4);
+
   // input all elements
   elements.resize(numElements * numElementVertices);
   if ((int)genericRead(elements.data(), sizeof(int), numElementVertices * numElements, binaryInputStream) != numElementVertices * numElements) {
     printf("Error in VolumetricMesh::loadFromBinaryGeneric: cannot read the elements.\n");
     throw 0;
+  }
+
+  for (int vertexIndex : elements) {
+    if (vertexIndex < 0 || vertexIndex >= numVertices) {
+      printf("Error in VolumetricMesh::loadFromBinaryGeneric: element vertex index %d is out of range [0, %d).\n", vertexIndex, numVertices);
+      throw 15;
+    }
   }
 
   // input number of materials
@@ -846,10 +886,8 @@ void VolumetricMesh::loadFromBinaryGeneric(void *binaryInputStream_, elementType
     throw 0;
   }
 
-  if (numMaterials < 0) {
-    printf("Error in VolumetricMesh::loadFromBinaryGeneric: incorrect number of materials.\n");
-    throw 6;
-  }
+  // each material has at least a name length and a type
+  checkCount(numMaterials, INT_MAX, 2 * sizeof(int), "number of materials", 6);
   // input all the materials
   materials.assign(numMaterials, nullptr);
   for (int materialIndex = 0; materialIndex < numMaterials; materialIndex++) {
@@ -860,6 +898,7 @@ void VolumetricMesh::loadFromBinaryGeneric(void *binaryInputStream_, elementType
       printf("Error in VolumetricMesh::loadFromBinaryGeneric: cannot read the length of material name.\n");
       throw 0;
     }
+    checkCount(length, (long long)sizeof(materialName) - 1, 1, "length of material name", 16);
     if ((int)genericRead(materialName, sizeof(char), length, binaryInputStream) != length) {
       printf("Error in VolumetricMesh::loadFromBinaryGeneric: cannot read the material name.\n");
       throw 0;
@@ -941,6 +980,13 @@ void VolumetricMesh::loadFromBinaryGeneric(void *binaryInputStream_, elementType
     throw 0;
   }
 
+  // set 0 (allElements) is not stored; each other set has at least a name length and a size
+  if (numSets < 1) {
+    printf("Error in VolumetricMesh::loadFromBinaryGeneric: incorrect number of sets (%d).\n", numSets);
+    throw 17;
+  }
+  checkCount(numSets - 1, INT_MAX, 2 * sizeof(int), "number of sets", 17);
+
   sets.clear();
   sets.resize(numSets);
 
@@ -957,6 +1003,7 @@ void VolumetricMesh::loadFromBinaryGeneric(void *binaryInputStream_, elementType
       printf("Error in VolumetricMesh::loadFromBinaryGeneric: cannot read the length of the set name.\n");
       throw 0;
     }
+    checkCount(length, (long long)sizeof(setName) - 1, 1, "length of set name", 18);
 
     if ((int)genericRead(setName, sizeof(char), length, binaryInputStream) != length) {
       printf("Error in VolumetricMesh::loadFromBinaryGeneric: cannot read the set name.\n");
@@ -971,6 +1018,7 @@ void VolumetricMesh::loadFromBinaryGeneric(void *binaryInputStream_, elementType
       printf("Error in VolumetricMesh::loadFromBinaryGeneric: cannot read the number of elements in current set.\n");
       throw 0;
     }
+    checkCount(cardinality, INT_MAX, sizeof(int), "number of elements in a set", 19);
 
     intTempVec.resize(cardinality);
     // input all the elements in the current set
@@ -979,8 +1027,14 @@ void VolumetricMesh::loadFromBinaryGeneric(void *binaryInputStream_, elementType
       throw 0;
     }
 
-    for (int setElementIndex = 0; setElementIndex < cardinality; setElementIndex++)
-      sets[setIndex].insert(intTempVec[setElementIndex]);
+    for (int setElementIndex = 0; setElementIndex < cardinality; setElementIndex++) {
+      const int element = intTempVec[setElementIndex];
+      if (element < 0 || element >= numElements) {
+        printf("Error in VolumetricMesh::loadFromBinaryGeneric: set element %d is out of range [0, %d).\n", element, numElements);
+        throw 20;
+      }
+      sets[setIndex].insert(element);
+    }
   }
 
   // input the number of regions
@@ -988,6 +1042,9 @@ void VolumetricMesh::loadFromBinaryGeneric(void *binaryInputStream_, elementType
     printf("Error in VolumetricMesh::loadFromBinaryGeneric: cannot read the numRegions.\n");
     throw 0;
   }
+
+  // each region is a material index and a set index
+  checkCount(numRegions, INT_MAX, 2 * sizeof(int), "number of regions", 21);
 
   // input all the regions, for each region (material, set)
   regions.clear();
@@ -1002,6 +1059,11 @@ void VolumetricMesh::loadFromBinaryGeneric(void *binaryInputStream_, elementType
     if ((int)genericRead(&setIndex, sizeof(int), 1, binaryInputStream) != 1) {
       printf("Error in VolumetricMesh::loadFromBinaryGeneric: cannot read the setIndex.\n");
       throw 0;
+    }
+    if (materialIndex < 0 || materialIndex >= numMaterials || setIndex < 0 || setIndex >= numSets) {
+      printf("Error in VolumetricMesh::loadFromBinaryGeneric: region %d refers to material %d and set %d, but there are %d materials and %d sets.\n",
+        regionIndex, materialIndex, setIndex, numMaterials, numSets);
+      throw 22;
     }
     regions[regionIndex] = Region(materialIndex, setIndex);
   }  // for regionIndex

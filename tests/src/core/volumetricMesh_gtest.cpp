@@ -10,11 +10,13 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <string>
 #include <vector>
 
 #if defined(__linux__)
 #  include <dirent.h>
+#  include <sys/resource.h>
 #endif
 
 #if defined(__GLIBC__)
@@ -374,4 +376,174 @@ TEST(VolumetricMeshGTest, IncludedFilesAreParsedLikeTheIncludingFile)
   EXPECT_ANY_THROW(TetMesh((dir / "missing.veg").string().c_str(), VolumetricMesh::ASCII, 0));
   writeTextFile(dir / "cycle.veg", "*INCLUDE cycle.veg\n");
   EXPECT_ANY_THROW(TetMesh((dir / "cycle.veg").string().c_str(), VolumetricMesh::ASCII, 0));
+}
+
+namespace
+{
+// The fields of a one-tet .vegb file with one material, one set and one
+// region; tests change one field at a time. The data that follows each
+// field is always the valid one-tet data.
+struct VegbFields
+{
+  int numVertices = 4;
+  std::vector<int> tet = { 0, 1, 2, 3 };
+  int numElements = 1;
+  int numMaterials = 1;
+  std::optional<int> materialNameLength;  // default: the length of the name that is written
+  int numSets = 2;              // allElements and "tetSet"
+  std::optional<int> setNameLength;
+  int setCardinality = 1;
+  int setElement = 0;
+  int numRegions = 1;
+  int regionMaterial = 0;
+  int regionSet = 1;
+  size_t padding = 0;  // zero bytes appended to the file
+};
+
+std::string makeVegb(const VegbFields &f)
+{
+  std::string bytes;
+  auto put = [&bytes](auto value) { bytes.append(reinterpret_cast<const char *>(&value), sizeof(value)); };
+  put(1.0);
+  put(int(VolumetricMesh::TET));
+  put(f.numVertices);
+  for (double coordinate : { 0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 0., 1. })
+    put(coordinate);
+  put(f.numElements);
+  put(4);
+  for (int vertex : f.tet)
+    put(vertex);
+  put(f.numMaterials);
+  const std::string materialName = "mat";
+  put(f.materialNameLength.value_or((int)materialName.size()));
+  bytes += materialName;
+  put(int(VolumetricMesh::Material::ENU));
+  for (double property : { 1000.0, 1e6, 0.4 })  // density, E, nu
+    put(property);
+  put(f.numSets);
+  const std::string setName = "tetSet";
+  put(f.setNameLength.value_or((int)setName.size()));
+  bytes += setName;
+  put(f.setCardinality);
+  put(f.setElement);
+  put(f.numRegions);
+  put(f.regionMaterial);
+  put(f.regionSet);
+  bytes.append(f.padding, '\0');
+  return bytes;
+}
+
+#if defined(__linux__)
+// Caps the address space while alive, so that an attempt to allocate memory
+// for a bogus element count fails instead of succeeding lazily.
+class ScopedAddressSpaceLimit
+{
+public:
+  explicit ScopedAddressSpaceLimit(size_t extraBytes)
+  {
+    getrlimit(RLIMIT_AS, &saved);
+    size_t current = 0;
+    std::ifstream status("/proc/self/status");
+    for (std::string line; std::getline(status, line);)
+      if (line.rfind("VmSize:", 0) == 0)
+        current = std::stoull(line.substr(7)) * 1024;
+    rlimit limited = saved;
+    limited.rlim_cur = current + extraBytes;
+    active = current > 0 && setrlimit(RLIMIT_AS, &limited) == 0;
+  }
+  ~ScopedAddressSpaceLimit()
+  {
+    if (active)
+      setrlimit(RLIMIT_AS, &saved);
+  }
+
+private:
+  rlimit saved {};
+  bool active = false;
+};
+#endif
+}  // namespace
+
+TEST(VolumetricMeshGTest, MalformedBinaryMeshesAreRejected)
+{
+  ScopedTempDir tempDir;
+  const fs::path path = tempDir.path() / "mesh.vegb";
+
+  auto writeVegb = [&](const VegbFields &fields) {
+    std::ofstream out(path, std::ios::binary);
+    out << makeVegb(fields);
+  };
+
+  // the valid file loads, from a file and from memory
+  {
+    writeVegb(VegbFields());
+    TetMesh mesh(path.string().c_str(), VolumetricMesh::BINARY, 0);
+    EXPECT_EQ(mesh.getNumVertices(), 4);
+    EXPECT_EQ(mesh.getNumElements(), 1);
+    EXPECT_EQ(mesh.getNumSets(), 2);
+    EXPECT_EQ(mesh.getNumRegions(), 1);
+    EXPECT_DOUBLE_EQ(mesh.getElementMaterial(0)->getDensity(), 1000.0);
+
+    std::string bytes = makeVegb(VegbFields());
+    TetMesh fromMemory(bytes.data(), 1);
+    EXPECT_EQ(fromMemory.getNumElements(), 1);
+  }
+
+  struct Case
+  {
+    const char *name;
+    VegbFields fields;
+  };
+  std::vector<Case> cases;
+  auto add = [&cases](const char *name, auto change) {
+    VegbFields fields;
+    change(fields);
+    cases.push_back({ name, fields });
+  };
+  // counts that do not fit the data
+  add("negative vertex count", [](VegbFields &f) { f.numVertices = -5; });
+  add("vertex count beyond the file", [](VegbFields &f) { f.numVertices = 100000000; });
+  add("element count beyond the file", [](VegbFields &f) { f.numElements = 100000000; });
+  add("element count that overflows int", [](VegbFields &f) { f.numElements = 0x40000000; });
+  add("material count beyond the file", [](VegbFields &f) { f.numMaterials = 100000000; });
+  add("set count beyond the file", [](VegbFields &f) { f.numSets = 100000000; });
+  add("region count beyond the file", [](VegbFields &f) { f.numRegions = 100000000; });
+  add("set size beyond the file", [](VegbFields &f) { f.setCardinality = 100000000; });
+  add("negative set count", [](VegbFields &f) { f.numSets = -1; });
+  add("no allElements set", [](VegbFields &f) { f.numSets = 0; });
+  add("negative region count", [](VegbFields &f) { f.numRegions = -1; });
+  add("negative set size", [](VegbFields &f) { f.setCardinality = -1; });
+  // names that do not fit the name buffer
+  add("negative material name length", [](VegbFields &f) { f.materialNameLength = -2; f.padding = 8000; });
+  add("material name longer than the buffer", [](VegbFields &f) { f.materialNameLength = 5000; f.padding = 8000; });
+  add("set name longer than the buffer", [](VegbFields &f) { f.setNameLength = 5000; f.padding = 8000; });
+  // indices out of range
+  add("negative element vertex", [](VegbFields &f) { f.tet = { 0, 1, 2, -1 }; });
+  add("element vertex past the last vertex", [](VegbFields &f) { f.tet = { 0, 1, 2, 4 }; });
+  add("set element past the last element", [](VegbFields &f) { f.setElement = 1; });
+  add("negative set element", [](VegbFields &f) { f.setElement = -1; });
+  add("region material out of range", [](VegbFields &f) { f.regionMaterial = 1; });
+  add("region set out of range", [](VegbFields &f) { f.regionSet = 2; });
+  add("negative region set", [](VegbFields &f) { f.regionSet = -1; });
+
+  for (const Case &c : cases) {
+    SCOPED_TRACE(c.name);
+    writeVegb(c.fields);
+#if defined(__linux__)
+    // a valid one-tet mesh needs far less than this
+    ScopedAddressSpaceLimit limit(size_t(512) << 20);
+#endif
+    EXPECT_THROW(TetMesh(path.string().c_str(), VolumetricMesh::BINARY, 0), int);
+  }
+
+  // a file cut short anywhere is rejected
+  const std::string bytes = makeVegb(VegbFields());
+  for (size_t length = 0; length < bytes.size(); length++) {
+    SCOPED_TRACE(length);
+    {
+      std::ofstream out(path, std::ios::binary);
+      out.write(bytes.data(), (std::streamsize)length);
+    }
+    EXPECT_THROW(TetMesh(path.string().c_str(), VolumetricMesh::BINARY, 0), int);
+  }
 }
