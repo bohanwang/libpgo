@@ -8,7 +8,12 @@ set(TBB_DIR)
 
 message(STATUS "conda: $ENV{CONDA_PREFIX}")
 
-if(PGO_CHECK_CONDA AND NOT "$ENV{CONDA_PREFIX}" STREQUAL "")
+# Honor a TBB_DIR given on the command line or in the cache; the conda and
+# oneAPI defaults below are only fallbacks. (Setting a normal variable here
+# would hide a user-provided cache value.)
+if(TBB_DIR)
+  message(STATUS "Using TBB_DIR: ${TBB_DIR}")
+elseif(PGO_CHECK_CONDA AND NOT "$ENV{CONDA_PREFIX}" STREQUAL "")
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR APPLE)
     set(CANDIDATE_PATH "$ENV{CONDA_PREFIX}/lib/cmake/TBB")
     message(STATUS "TBB_CMAKE:${CANDIDATE_PATH}")

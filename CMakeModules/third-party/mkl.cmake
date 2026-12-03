@@ -14,7 +14,12 @@ if(PGO_USE_MKL)
     set(MKL_LINK static)
   endif()
 
-  if(PGO_CHECK_CONDA AND NOT "$ENV{CONDA_PREFIX}" STREQUAL "")
+  # Honor an MKL_DIR given on the command line or in the cache; the conda and
+  # oneAPI defaults below are only fallbacks. (Setting a normal variable here
+  # would hide a user-provided cache value.)
+  if(MKL_DIR)
+    message(STATUS "Using MKL_DIR: ${MKL_DIR}")
+  elseif(PGO_CHECK_CONDA AND NOT "$ENV{CONDA_PREFIX}" STREQUAL "")
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
       set(CANDIDATE_PATH "$ENV{CONDA_PREFIX}/lib/cmake/mkl")
       message(STATUS "MKL_CMAKE:${CANDIDATE_PATH}")
@@ -31,7 +36,17 @@ if(PGO_USE_MKL)
     endif()
   else()
     message(STATUS "MKL Not using conda")
-    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # Prefer the oneMKL that MKLROOT selects (oneAPI's setvars/vars scripts set
+    # it): MKLConfig refuses a package whose version differs from MKLROOT's, so
+    # defaulting to "latest" fails whenever another version was sourced.
+    set(_pgo_mklroot "")
+    if(DEFINED ENV{MKLROOT})
+      file(TO_CMAKE_PATH "$ENV{MKLROOT}" _pgo_mklroot)
+    endif()
+
+    if(_pgo_mklroot AND EXISTS "${_pgo_mklroot}/lib/cmake/mkl")
+      set(MKL_DIR "${_pgo_mklroot}/lib/cmake/mkl")
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
       if(EXISTS /opt/intel/oneapi/mkl/latest/lib/cmake/mkl)
         set(MKL_DIR /opt/intel/oneapi/mkl/latest/lib/cmake/mkl)
       endif()
