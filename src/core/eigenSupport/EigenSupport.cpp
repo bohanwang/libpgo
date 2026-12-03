@@ -18,6 +18,8 @@ copyright to USC, MIT
 #include <tbb/parallel_for.h>
 #include <tbb/enumerable_thread_specific.h>
 
+#include <cstdio>
+#include <memory>
 #include <vector>
 #include <iostream>
 #include <numeric>
@@ -1487,23 +1489,24 @@ EIGEN_SUPPORT_INLINE void pgo::EigenSupport::rigidFit(const M3Xd &p0, const M3Xd
 
 EIGEN_SUPPORT_INLINE int pgo::EigenSupport::saveSparseMatrix(const char *filename, const SpMatD &A)
 {
-  FILE *file = fopen(filename, "wb");
+  // closed on every return path
+  std::unique_ptr<FILE, decltype(&fclose)> file(fopen(filename, "wb"), &fclose);
   if (!file) {
     std::cerr << "Cannot save to file " << filename << std::endl;
     return 1;
   }
 
   IDX nrow = A.rows(), ncol = A.cols();
-  size_t ret = fwrite(&nrow, sizeof(IDX), 1, file);
+  size_t ret = fwrite(&nrow, sizeof(IDX), 1, file.get());
   if (ret != 1)
     return 1;
 
-  ret = fwrite(&ncol, sizeof(IDX), 1, file);
+  ret = fwrite(&ncol, sizeof(IDX), 1, file.get());
   if (ret != 1)
     return 1;
 
   IDX nnz = A.nonZeros();
-  ret = fwrite(&nnz, sizeof(IDX), 1, file);
+  ret = fwrite(&nnz, sizeof(IDX), 1, file.get());
   if (ret != 1)
     return 1;
 
@@ -1512,43 +1515,47 @@ EIGEN_SUPPORT_INLINE int pgo::EigenSupport::saveSparseMatrix(const char *filenam
       IDX r = it.row(), c = it.col();
       double v = it.value();
 
-      ret = fwrite(&r, sizeof(IDX), 1, file);
+      ret = fwrite(&r, sizeof(IDX), 1, file.get());
       if (ret != 1)
         return 1;
 
-      ret = fwrite(&c, sizeof(IDX), 1, file);
+      ret = fwrite(&c, sizeof(IDX), 1, file.get());
       if (ret != 1)
         return 1;
 
-      ret = fwrite(&v, sizeof(double), 1, file);
+      ret = fwrite(&v, sizeof(double), 1, file.get());
       if (ret != 1)
         return 1;
     }
   }
 
-  fclose(file);
+  // buffered data is only written here, so a full disk shows up in fclose
+  if (fclose(file.release()) != 0)
+    return 1;
+
   return 0;
 }
 
 EIGEN_SUPPORT_INLINE int pgo::EigenSupport::loadSparseMatrix(const char *filename, SpMatD &A)
 {
-  FILE *file = fopen(filename, "rb");
+  // closed on every return path
+  std::unique_ptr<FILE, decltype(&fclose)> file(fopen(filename, "rb"), &fclose);
   if (!file) {
     std::cerr << "Cannot load from file " << filename << std::endl;
     return 1;
   }
 
   IDX nrow, ncol;
-  size_t ret = fread(&nrow, sizeof(IDX), 1, file);
+  size_t ret = fread(&nrow, sizeof(IDX), 1, file.get());
   if (ret != 1)
     return 1;
 
-  ret = fread(&ncol, sizeof(IDX), 1, file);
+  ret = fread(&ncol, sizeof(IDX), 1, file.get());
   if (ret != 1)
     return 1;
 
   IDX nnz;
-  ret = fread(&nnz, sizeof(IDX), 1, file);
+  ret = fread(&nnz, sizeof(IDX), 1, file.get());
   if (ret != 1)
     return 1;
 
@@ -1561,21 +1568,21 @@ EIGEN_SUPPORT_INLINE int pgo::EigenSupport::loadSparseMatrix(const char *filenam
     IDX r, c;
     double v;
 
-    ret = fread(&r, sizeof(IDX), 1, file);
+    ret = fread(&r, sizeof(IDX), 1, file.get());
     if (ret != 1)
       return 1;
 
-    ret = fread(&c, sizeof(IDX), 1, file);
+    ret = fread(&c, sizeof(IDX), 1, file.get());
     if (ret != 1)
       return 1;
 
-    ret = fread(&v, sizeof(double), 1, file);
+    ret = fread(&v, sizeof(double), 1, file.get());
     if (ret != 1)
       return 1;
 
     entries.emplace_back((SpMatD::StorageIndex)r, (SpMatD::StorageIndex)c, v);
   }
-  fclose(file);
+  file.reset();
 
   A.resize(nrow, ncol);
   A.setFromTriplets(entries.begin(), entries.end());

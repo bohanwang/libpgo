@@ -34,6 +34,11 @@ target_link_libraries(eigenSupportNPY_gtest PRIVATE GTest::gtest_main eigenSuppo
 set_property(TARGET eigenSupportNPY_gtest PROPERTY FOLDER "tests/gtest")
 gtest_discover_tests(eigenSupportNPY_gtest)
 
+add_executable(eigenSupport_gtest eigenSupport_gtest.cpp)
+target_link_libraries(eigenSupport_gtest PRIVATE GTest::gtest_main eigenSupport)
+set_property(TARGET eigenSupport_gtest PROPERTY FOLDER "tests/gtest")
+gtest_discover_tests(eigenSupport_gtest)
+
 if(TARGET geometryPotentialEnergies)
   add_executable(centerOfMassMatchingEnergy_gtest centerOfMassMatchingEnergy_gtest.cpp)
   target_link_libraries(centerOfMassMatchingEnergy_gtest PRIVATE GTest::gtest_main geometryPotentialEnergies nonlinearOptimization mesh)

@@ -5,9 +5,14 @@
 #include "volumetricMeshMooneyRivlinMaterial.h"
 
 #include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <string>
+
+#if defined(__linux__)
+#  include <dirent.h>
+#endif
 
 using namespace pgo;
 using namespace pgo::VolumetricMeshes;
@@ -54,6 +59,20 @@ std::string unitTetVeg(const std::string &materialLine)
     "\n\n"
     "*REGION\nallElements, mat\n";
 }
+
+#if defined(__linux__)
+int countOpenFileDescriptors()
+{
+  int count = 0;
+  DIR *dir = opendir("/proc/self/fd");
+  if (dir == nullptr)
+    return -1;
+  while (readdir(dir) != nullptr)
+    count++;
+  closedir(dir);
+  return count;
+}
+#endif
 }  // namespace
 
 TEST(VolumetricMeshGTest, MooneyRivlinMaterialSurvivesAnAsciiRoundTrip)
@@ -108,3 +127,30 @@ TEST(VolumetricMeshGTest, MaterialLinesWithMissingFieldsAreRejected)
     EXPECT_ANY_THROW(TetMesh(path.string().c_str(), VolumetricMesh::ASCII, 0));
   }
 }
+
+#if defined(__linux__)
+TEST(VolumetricMeshGTest, FailedBinaryLoadsCloseTheirFile)
+{
+  ScopedTempDir tempDir;
+  const fs::path path = tempDir.path() / "bad.vegb";
+
+  // version, element type TET, then a negative vertex count: parsing throws
+  {
+    FILE *out = fopen(path.string().c_str(), "wb");
+    ASSERT_NE(out, nullptr);
+    const double version = 1.0;
+    const int elementType = VolumetricMesh::TET;
+    const int numVertices = -5;
+    fwrite(&version, sizeof(version), 1, out);
+    fwrite(&elementType, sizeof(elementType), 1, out);
+    fwrite(&numVertices, sizeof(numVertices), 1, out);
+    fclose(out);
+  }
+
+  const int before = countOpenFileDescriptors();
+  ASSERT_GT(before, 0);
+  for (int i = 0; i < 5; i++)
+    EXPECT_ANY_THROW(TetMesh(path.string().c_str(), VolumetricMesh::BINARY, 0));
+  EXPECT_EQ(countOpenFileDescriptors(), before);
+}
+#endif

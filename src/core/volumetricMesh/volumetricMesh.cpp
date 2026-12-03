@@ -47,6 +47,7 @@
 #include <cassert>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <numeric>
 
 namespace pgo
@@ -1033,15 +1034,14 @@ VolumetricMesh::VolumetricMesh(const VolumetricMesh &volumetricMesh)
 
 void VolumetricMesh::loadFromBinary(const char *filename, elementType *elementType_)
 {
-  FILE *fin = fopen(filename, "rb");
+  // the parser throws on malformed input; the file must be closed either way
+  std::unique_ptr<FILE, decltype(&fclose)> fin(fopen(filename, "rb"), &fclose);
 
   if (fin == nullptr) {
     printf("Error in VolumetricMesh::loadFromBinary: could not open file %s.\n", filename);
     throw 1;
   }
-  loadFromBinary(fin, elementType_);
-
-  fclose(fin);
+  loadFromBinary(fin.get(), elementType_);
 }
 
 int VolumetricMesh::saveToAscii(const char *filename, elementType elementType_) const  // saves the mesh to a .veg file
@@ -1988,6 +1988,7 @@ int VolumetricMesh::getNumInterpolationElementVertices(const char *filename)
   char s[1024];
   if (fgets(s, 1024, fin) == nullptr) {
     printf("Error: incorrect first line of file %s.\n", filename);
+    fclose(fin);
     return -2;
   }
   fclose(fin);
