@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -99,6 +101,71 @@ TEST(PgoCTest, CreatesSmoothRSEnergyWhenSupported)
 
   pgo_destroy_tetmeshgeo(tetmesh);
 }
+
+#if defined(PGO_HAS_MKL)
+TEST(PgoCTest, SmoothRSEnergyHessianEntriesMatchFiniteDifferences)
+{
+  pgo_init();
+
+  // two tets sharing a face
+  double vertices[] = {
+    0.0, 0.0, 0.0,
+    1.0, 0.0, 0.0,
+    0.0, 1.0, 0.0,
+    0.0, 0.0, 1.0,
+    1.0, 1.0, 1.0,
+  };
+  int tets[] = { 0, 1, 2, 3, 1, 2, 3, 4 };
+  auto tetmesh = pgo_create_tetmeshgeo(5, vertices, 2, tets);
+  ASSERT_NE(tetmesh, nullptr);
+
+  auto energy = pgo_create_smooth_rs_energy(tetmesh, 1.0, 1.0);
+  ASSERT_NE(energy, nullptr);
+
+  const int n = 15;
+  std::vector<double> x(vertices, vertices + n);
+  for (int i = 0; i < n; i++)
+    x[i] = x[i] * 1.3 + 0.05 * std::sin(1.0 + i);
+
+  const int64_t nnz = pgo_smooth_rs_energy_hess_num_entries(energy);
+  ASSERT_GT(nnz, 0);
+  std::vector<int> rows(nnz), cols(nnz);
+  std::vector<double> values(nnz);
+  pgo_smooth_rs_energy_hess(energy, x.data(), rows.data(), cols.data(), values.data());
+
+  std::vector<double> H(n * n, 0.0);
+  for (int64_t k = 0; k < nnz; k++) {
+    ASSERT_GE(rows[k], 0);
+    ASSERT_LT(rows[k], n);
+    ASSERT_GE(cols[k], 0);
+    ASSERT_LT(cols[k], n);
+    H[rows[k] * n + cols[k]] += values[k];
+  }
+
+  // the values used to be truncated to integers
+  const double h = 1e-6;
+  std::vector<double> gp(n), gm(n);
+  double maxError = 0, maxEntry = 0;
+  for (int c = 0; c < n; c++) {
+    const double xc = x[c];
+    x[c] = xc + h;
+    pgo_smooth_rs_energy_grad(energy, x.data(), gp.data());
+    x[c] = xc - h;
+    pgo_smooth_rs_energy_grad(energy, x.data(), gm.data());
+    x[c] = xc;
+    for (int r = 0; r < n; r++) {
+      const double fd = (gp[r] - gm[r]) / (2 * h);
+      maxError = std::max(maxError, std::abs(H[r * n + c] - fd));
+      maxEntry = std::max(maxEntry, std::abs(fd));
+    }
+  }
+  ASSERT_GT(maxEntry, 0.0);
+  EXPECT_LT(maxError, 1e-5 * maxEntry);
+
+  pgo_destroy_smooth_rs_energy(energy);
+  pgo_destroy_tetmeshgeo(tetmesh);
+}
+#endif
 
 TEST(PgoCTest, UpdatesTetMeshVerticesWithoutChangingSourceMesh)
 {

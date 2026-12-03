@@ -318,7 +318,7 @@ void pgo_smooth_rs_energy_hess(pgoSmoothRSEnergyStructHandle energy, double *x, 
     for (ES::SpMatD::InnerIterator it(H, rowi); it; ++it) {
       rows[inc] = (int)it.row();
       cols[inc] = (int)it.col();
-      values[inc] = (int)it.value();
+      values[inc] = it.value();
       inc++;
     }
   }
