@@ -20,7 +20,9 @@ namespace SolidDeformationModel
 {
 class DeformationModelManager;
 
-// g = principal stresses of P - target, three rows per element. The mesh
+// g = principal stresses of P - target, three rows per element. The principal
+// stresses are the singular values of P, signed so that each pair of singular
+// vectors (u, v) has u^T F v >= 0 and sorted in descending order. The mesh
 // positions start at x[dofOffset]; the elements are evaluated at their rest
 // plastic state (Fp = I) with zero elastic parameters.
 class PrescribedPrincipleStressConstraintFunctions : public NonlinearOptimization::ConstraintFunctions

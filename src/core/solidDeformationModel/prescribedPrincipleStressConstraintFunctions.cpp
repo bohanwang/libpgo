@@ -12,6 +12,8 @@ copyright to USC,MIT,NUS
 #include "svdDerivatives.h"
 #include "pgoLogging.h"
 
+#include <algorithm>
+#include <array>
 #include <cstring>
 
 using namespace pgo;
@@ -32,6 +34,35 @@ ES::V12d restPlasticParameters(const DeformationModel *fem)
   const ES::M3d I = ES::M3d::Identity();
   pm->toParam(I.data(), param.data());
   return param;
+}
+
+// The Jacobi SVD returns the singular values of P in no fixed order and with
+// no fixed signs: the order follows the coordinate axes, and the signs of a
+// pair flip with the rounding of a nearly symmetric 2x2 block, so the rows of
+// g jumped as x changed. Put P = U diag(S) V^T in a canonical form instead:
+// orient each pair (u_k, v_k) so that u_k^T F v_k >= 0, which for an isotropic
+// material, whose P shares its singular vectors with F, makes S the signed
+// principal stresses whatever the rotation, and sort S in descending order.
+// The SVD derivatives only need U and V to be orthogonal, so they still apply.
+void computePrincipalStresses(const ES::M3d &P, const ES::M3d &F, ES::V3d &S, ES::M3d &U, ES::M3d &V)
+{
+  ES::V3d S0;
+  ES::M3d U0, V0;
+  NonlinearOptimization::SVDDerivatives::unorderedSquareMatrixSVD3(P, S0, &U0, &V0);
+  for (int k = 0; k < 3; k++) {
+    if (U0.col(k).dot(F * V0.col(k)) < 0) {
+      S0[k] = -S0[k];
+      U0.col(k) = -U0.col(k);
+    }
+  }
+
+  std::array<int, 3> order = { 0, 1, 2 };
+  std::sort(order.begin(), order.end(), [&](int a, int b) { return S0[a] > S0[b]; });
+  for (int k = 0; k < 3; k++) {
+    S[k] = S0[order[k]];
+    U.col(k) = U0.col(order[k]);
+    V.col(k) = V0.col(order[k]);
+  }
 }
 }  // namespace
 
@@ -103,11 +134,13 @@ void PrescribedPrincipleStressConstraintFunctions::func(ES::ConstRefVecXd x, ES:
 
     fem->prepareData(localp.data(), plasticParam.data(), elasticParam.data(), elementCacheData[i]);
 
-    ES::M3d P;
+    ES::M3d P, F;
     fem->computeP(elementCacheData[i], 0, P.data());
+    fem->computeF(localp.data(), 0, F.data());
 
     ES::V3d S;
-    NonlinearOptimization::SVDDerivatives::unorderedSquareMatrixSVD3(P, S);
+    ES::M3d U, V;
+    computePrincipalStresses(P, F, S, U, V);
 
     g.segment<3>(i * 3) = S - Phat;
   }
@@ -135,12 +168,13 @@ void PrescribedPrincipleStressConstraintFunctions::computeForceFromTargetPHat(ES
 
     fem->prepareData(localp.data(), plasticParam.data(), elasticParam.data(), elementCacheData[i]);
 
-    ES::M3d P;
+    ES::M3d P, F;
     fem->computeP(elementCacheData[i], 0, P.data());
+    fem->computeF(localp.data(), 0, F.data());
 
     ES::V3d S;
     ES::M3d U, V;
-    NonlinearOptimization::SVDDerivatives::unorderedSquareMatrixSVD3(P, S, &U, &V);
+    computePrincipalStresses(P, F, S, U, V);
 
     ES::M3d P1 = U * Phat.asDiagonal() * V.transpose();
     // ES::M3d P1 = Phat.asDiagonal();
@@ -202,12 +236,13 @@ void PrescribedPrincipleStressConstraintFunctions::jacobian(ES::ConstRefVecXd x,
 
     fem->prepareData(localp.data(), plasticParam.data(), elasticParam.data(), elementCacheData[i]);
 
-    ES::M3d P;
+    ES::M3d P, F;
     fem->computeP(elementCacheData[i], 0, P.data());
+    fem->computeF(localp.data(), 0, F.data());
 
     ES::V3d S;
     ES::M3d U, V;
-    NonlinearOptimization::SVDDerivatives::unorderedSquareMatrixSVD3(P, S, &U, &V);
+    computePrincipalStresses(P, F, S, U, V);
 
     ES::V3d dSdPi[9];
     for (int i = 0; i < 9; i++) {
@@ -270,12 +305,13 @@ void PrescribedPrincipleStressConstraintFunctions::hessian(ES::ConstRefVecXd x, 
 
     fem->prepareData(localp.data(), plasticParam.data(), elasticParam.data(), elementCacheData[ei]);
 
-    ES::M3d P;
+    ES::M3d P, F;
     fem->computeP(elementCacheData[ei], 0, P.data());
+    fem->computeF(localp.data(), 0, F.data());
 
     ES::V3d S;
     ES::M3d U, V;
-    NonlinearOptimization::SVDDerivatives::unorderedSquareMatrixSVD3(P, S, &U, &V);
+    computePrincipalStresses(P, F, S, U, V);
 
     ES::V3d d2SdPidPj[9][9], dSdPi[9];
     for (int i = 0; i < 9; i++) {

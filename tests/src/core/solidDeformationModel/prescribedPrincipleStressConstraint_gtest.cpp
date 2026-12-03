@@ -6,6 +6,7 @@
 #include "prescribedPrincipleStressConstraintFunctions.h"
 #include "simulationMesh.h"
 
+#include <cmath>
 #include <memory>
 #include <vector>
 
@@ -39,11 +40,12 @@ std::shared_ptr<SimulationMesh> makeTwoTetMesh()
   return std::make_shared<SimulationMesh>(5, kRestPositions, 2, 4, elements, materialIndices, 1, materials, SimulationMeshType::TET);
 }
 
-std::shared_ptr<DeformationModelManager> makeManager(const SimulationMesh &mesh, DeformationModelPlasticMaterial plastic)
+std::shared_ptr<DeformationModelManager> makeManager(const SimulationMesh &mesh, DeformationModelPlasticMaterial plastic,
+  DeformationModelElasticMaterial elastic = DeformationModelElasticMaterial::STABLE_NEO)
 {
   auto dmm = std::make_shared<DeformationModelManager>();
   dmm->setMesh(&mesh);
-  dmm->init(plastic, DeformationModelElasticMaterial::STABLE_NEO);
+  dmm->init(plastic, elastic);
   return dmm;
 }
 
@@ -55,6 +57,20 @@ ES::VXd deformedPositions()
   for (int i = 0; i < 15; i++)
     x[i] += offsets[i];
   return x;
+}
+
+// x with every vertex moved by the linear map A
+ES::VXd transformed(const ES::VXd &x, const ES::M3d &A)
+{
+  ES::VXd y = x;
+  for (int v = 0; v < x.size() / 3; v++)
+    y.segment<3>(3 * v) = A * x.segment<3>(3 * v);
+  return y;
+}
+
+ES::M3d rotation(const ES::V3d &axis, double angle)
+{
+  return Eigen::AngleAxisd(angle, axis.normalized()).toRotationMatrix();
 }
 
 struct Evaluation
@@ -223,5 +239,81 @@ TEST(PrescribedPrincipleStressConstraintGTest, HessianOverwritesItsOutput)
   for (int call = 0; call < 3; call++) {
     c.hessian(x, lambda, H);
     EXPECT_LT((ES::MXd(H) - ES::MXd(zeroed)).norm(), 1e-12 * zeroed.norm()) << "call " << call;
+  }
+}
+
+namespace
+{
+// the principal stresses g + target that evaluate() reports
+ES::VXd principalStresses(const DeformationModelManager &dmm, const ES::VXd &x)
+{
+  const Evaluation e = evaluate(dmm, { 0, 1 }, 0, x);
+  return e.g + ES::VXd::LinSpaced(6, 10.0, 60.0);
+}
+}  // namespace
+
+TEST(PrescribedPrincipleStressConstraintGTest, PrincipalStressesDoNotDependOnTheOrientationOfTheDeformedMesh)
+{
+  pgo::Logging::init();
+  // Turning the deformed mesh rigidly turns P into R P and leaves its principal
+  // stresses alone. The Jacobi SVD returns them in an order and with signs that
+  // follow the coordinate axes, so the rows of g swapped places and flipped
+  // signs as the mesh turned.
+  const auto mesh = makeTwoTetMesh();
+  const auto dmm = makeManager(*mesh, DeformationModelPlasticMaterial::VOLUMETRIC_DOF0);
+  const ES::VXd x = deformedPositions();
+  const ES::VXd expected = principalStresses(*dmm, x);
+  ASSERT_GT(expected.norm(), 0);
+  for (int e = 0; e < 2; e++)
+    EXPECT_TRUE(expected[3 * e] >= expected[3 * e + 1] && expected[3 * e + 1] >= expected[3 * e + 2]) << expected.transpose();
+
+  for (const ES::V3d &axis : { ES::V3d(0, 0, 1), ES::V3d(1, 0, 0), ES::V3d(1, 2, 3) }) {
+    for (int step = 1; step < 12; step++) {
+      SCOPED_TRACE(::testing::Message() << "axis " << axis.transpose() << ", " << 30 * step << " degrees");
+      const ES::VXd S = principalStresses(*dmm, transformed(x, rotation(axis, step * M_PI / 6)));
+      EXPECT_LT((S - expected).norm(), 1e-9 * expected.norm()) << S.transpose() << "\n"
+                                                                << expected.transpose();
+    }
+  }
+}
+
+TEST(PrescribedPrincipleStressConstraintGTest, CompressionGivesNegativePrincipalStressesInAnyOrientation)
+{
+  pgo::Logging::init();
+  // Compressed along every axis, both tets are in compression: P is diagonal
+  // with three distinct negative entries, which keep their signs when the
+  // mesh is also turned (P = R diag(p)).
+  const auto mesh = makeTwoTetMesh();
+  const auto dmm = makeManager(*mesh, DeformationModelPlasticMaterial::VOLUMETRIC_DOF0);
+  const ES::VXd rest = Eigen::Map<const ES::VXd>(kRestPositions, 15);
+  const ES::VXd compressed = transformed(rest, ES::V3d(0.9, 0.85, 0.95).asDiagonal());
+  const ES::VXd expected = principalStresses(*dmm, compressed);
+  for (int i = 0; i < 6; i++)
+    ASSERT_LT(expected[i], 0) << expected.transpose();
+
+  for (const ES::M3d &R : { rotation(ES::V3d(0, 0, 1), M_PI), rotation(ES::V3d(1, 0, 0), M_PI / 2), rotation(ES::V3d(1, 2, 3), 2.0) }) {
+    const ES::VXd S = principalStresses(*dmm, transformed(compressed, R));
+    EXPECT_LT((S - expected).norm(), 1e-9 * expected.norm()) << S.transpose() << "\n"
+                                                              << expected.transpose();
+  }
+}
+
+TEST(PrescribedPrincipleStressConstraintGTest, SymmetricStressIsContinuousAndMatchesItsJacobian)
+{
+  pgo::Logging::init();
+  // The linear material gives a symmetric P, for which the Jacobi SVD flipped
+  // the signs of two singular values depending on rounding: here g jumped by
+  // hundreds between x - h and x + h.
+  const auto mesh = makeTwoTetMesh();
+  const auto dmm = makeManager(*mesh, DeformationModelPlasticMaterial::VOLUMETRIC_DOF0, DeformationModelElasticMaterial::LINEAR);
+  const ES::VXd x = deformedPositions();
+  const Evaluation e = evaluate(*dmm, { 0, 1 }, 0, x);
+  constexpr double h = 1e-6;
+  for (int i = 0; i < 15; i++) {
+    ES::VXd xp = x, xm = x;
+    xp[i] += h;
+    xm[i] -= h;
+    const ES::VXd fd = (evaluate(*dmm, { 0, 1 }, 0, xp).g - evaluate(*dmm, { 0, 1 }, 0, xm).g) / (2 * h);
+    EXPECT_LT((e.J.col(i) - fd).norm(), 1e-6 * (1 + fd.norm())) << "dof " << i;
   }
 }
