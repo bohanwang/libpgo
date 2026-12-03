@@ -450,3 +450,56 @@ TEST(MeshGTest, HalfSpaceBoxTestUsesTheBoxDepth)
   ASSERT_EQ(expected.size(), 11u * 11u * 5u);
   EXPECT_EQ(found, expected);
 }
+
+TEST(MeshGTest, ClosestTetQueryWorksOnTheExactOctree)
+{
+  for (bool positive : { true, false }) {
+    const pgo::Mesh::TetMeshGeo mesh = makeKuhnGrid(3, positive);
+    pgo::Mesh::TetMeshBVTree tree;
+    tree.buildExactOctree(mesh.ref());
+
+    int wrong = 0, total = 0;
+    for (const Vec3d &q : makeQueryLattice(Vec3d(-1, -1, -1), Vec3d(4, 4, 4), 15)) {
+      double best = std::numeric_limits<double>::infinity();
+      for (int e = 0; e < mesh.numTets(); e++)
+        best = std::min(best, referenceSquaredDistanceToTet(q, mesh.pos(e, 0), mesh.pos(e, 1), mesh.pos(e, 2), mesh.pos(e, 3)));
+      const int e = tree.getClosestTet(mesh.ref(), q);
+      ASSERT_GE(e, 0);
+      ASSERT_LT(e, mesh.numTets());
+      const double got = referenceSquaredDistanceToTet(q, mesh.pos(e, 0), mesh.pos(e, 1), mesh.pos(e, 2), mesh.pos(e, 3));
+      if (got > best + 1e-12)
+        wrong++;
+      total++;
+    }
+    EXPECT_EQ(wrong, 0) << (positive ? "positive" : "negative") << " orientation, out of " << total;
+  }
+}
+
+TEST(MeshGTest, ClosestTetQueryHonorsElementFlagsForEitherBuild)
+{
+  const pgo::Mesh::TetMeshGeo mesh = makeKuhnGrid(2, true);
+  std::vector<int> flags(mesh.numTets());
+  for (int e = 0; e < mesh.numTets(); e++)
+    flags[e] = (e % 3 == 0);
+
+  for (bool exactOctree : { false, true }) {
+    pgo::Mesh::TetMeshBVTree tree;
+    tree.setElementFlags(static_cast<int>(flags.size()), flags.data());
+    if (exactOctree)
+      tree.buildExactOctree(mesh.ref());
+    else
+      tree.buildByInertiaPartition(mesh.ref());
+
+    for (const Vec3d &q : makeQueryLattice(Vec3d(-1, -1, -1), Vec3d(3, 3, 3), 9)) {
+      double best = std::numeric_limits<double>::infinity();
+      for (int e = 0; e < mesh.numTets(); e++)
+        if (flags[e])
+          best = std::min(best, referenceSquaredDistanceToTet(q, mesh.pos(e, 0), mesh.pos(e, 1), mesh.pos(e, 2), mesh.pos(e, 3)));
+      const int e = tree.getClosestTet(mesh.ref(), q);
+      ASSERT_GE(e, 0);
+      ASSERT_LT(e, mesh.numTets());
+      EXPECT_TRUE(flags[e]) << (exactOctree ? "exact octree" : "inertia partition") << ", q = " << q.transpose();
+      EXPECT_LE(referenceSquaredDistanceToTet(q, mesh.pos(e, 0), mesh.pos(e, 1), mesh.pos(e, 2), mesh.pos(e, 3)), best + 1e-12);
+    }
+  }
+}

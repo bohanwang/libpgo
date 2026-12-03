@@ -956,6 +956,24 @@ bool TriMeshBVTree::sanityCheck(const TriMeshRef triMesh) const
 //                   TetMeshBVTree
 /////////////////////////////////////////////////////////////
 
+// the tets a new tree is built from: those enabled by setElementFlags(), or all
+// tets if no flags were set for a mesh of this size
+static std::vector<int> getFlaggedTets(const std::vector<int> &elementFlags, int numTets)
+{
+  std::vector<int> tetIDs;
+  if (elementFlags.size() == static_cast<size_t>(numTets)) {
+    for (int i = 0; i < numTets; i++) {
+      if (elementFlags[i])
+        tetIDs.push_back(i);
+    }
+  }
+  else {
+    tetIDs.resize(numTets);
+    std::iota(tetIDs.begin(), tetIDs.end(), 0);
+  }
+  return tetIDs;
+}
+
 void TetMeshBVTree::clear()
 {
   nodes.clear();
@@ -970,18 +988,7 @@ void TetMeshBVTree::buildByInertiaPartition(const TetMeshRef tetMesh, int maxDep
   numTets = tetMesh.numTets();
   PGO_ALOG(numTets > 0);
   tetBBs = tetMesh.getTetBoundingBoxes();
-  std::vector<int> rootIndices;
-  if (elementFlags.size()) {
-    for (int i = 0; i < numTets; i++) {
-      if (elementFlags[i]) {
-        rootIndices.emplace_back(i);
-      }
-    }
-  }
-  else {
-    rootIndices.resize(numTets);
-    iota(rootIndices.begin(), rootIndices.end(), 0);
-  }
+  std::vector<int> rootIndices = getFlaggedTets(elementFlags, numTets);
 
   nodes.emplace_back(0, std::move(rootIndices));
   nodes[0].bb = BoundingBox(tetMesh.numVertices(), tetMesh.positions());
@@ -1025,8 +1032,7 @@ void TetMeshBVTree::buildExactOctree(const TetMeshRef tetMesh, int maxDepth, int
   numVertices = tetMesh.numVertices();
   numTets = tetMesh.numTets();
   tetBBs = tetMesh.getTetBoundingBoxes();
-  std::vector<int> rootIndices(numTets);
-  std::iota(rootIndices.begin(), rootIndices.end(), 0);
+  std::vector<int> rootIndices = getFlaggedTets(elementFlags, numTets);
 
   nodes.emplace_back(0, std::move(rootIndices));
   nodes[0].bb = BoundingBox(tetMesh.numVertices(), tetMesh.positions());
@@ -1047,6 +1053,9 @@ void TetMeshBVTree::buildExactOctree(const TetMeshRef tetMesh, int maxDepth, int
   };
 
   buildFromRoot(subdivide, maxDepth, maxNumTetsPerNode);
+
+  // the tree holds only the flagged tets, so every tet in it may be returned
+  elementFlags.assign(tetMesh.numTets(), 1);
 }
 
 int TetMeshBVTree::getClosestTet(const TetMeshRef tetMesh, const Vec3d &queryPosition) const
