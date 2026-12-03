@@ -7,6 +7,8 @@
 
 #include <limits>
 #include <stdexcept>
+#include <string>
+#include <tuple>
 
 namespace
 {
@@ -296,4 +298,182 @@ TEST(SurfaceIPCCoreGTest, PreparedPairConsumersRequirePreparedState)
 {
   SurfaceIPCCore core = makeConfiguredCore();
   EXPECT_THROW(core.computeEnergyWithPreparedPairs(), std::logic_error);
+}
+
+namespace
+{
+SurfaceIPCCore makeCoreForMesh(const ES::MXd &V, const ES::MXi &F, double dhat = 1e-3)
+{
+  SurfaceIPCCore core;
+  SurfaceIPCCore::Parameters params;
+  params.dhat = dhat;
+  params.kappa = 1.0;
+  core.setParameters(params);
+  core.setMesh(V, F);
+  return core;
+}
+
+// A flat n x n grid of unit-spaced squares, each split into two triangles
+// along alternating diagonals: coplanar neighbours share edges and vertices.
+std::tuple<ES::MXd, ES::MXi> makeFlatGrid(int n)
+{
+  ES::MXd V((n + 1) * (n + 1), 3);
+  for (int j = 0; j <= n; ++j)
+    for (int i = 0; i <= n; ++i)
+      V.row(j * (n + 1) + i) << i, j, 0.0;
+
+  ES::MXi F(2 * n * n, 3);
+  int f = 0;
+  for (int j = 0; j < n; ++j) {
+    for (int i = 0; i < n; ++i) {
+      const int v00 = j * (n + 1) + i, v10 = v00 + 1, v01 = v00 + n + 1, v11 = v01 + 1;
+      if ((i + j) % 2 == 0) {
+        F.row(f++) << v00, v10, v11;
+        F.row(f++) << v00, v11, v01;
+      }
+      else {
+        F.row(f++) << v00, v10, v01;
+        F.row(f++) << v10, v11, v01;
+      }
+    }
+  }
+  return { V, F };
+}
+
+void expectInvalidState(const SurfaceIPCCore &core, const ES::VXd &x, const std::string &needle)
+{
+  try {
+    core.validateCollisionFreeSurfacePositions(x);
+    FAIL() << "Expected the state to be rejected.";
+  }
+  catch (const std::invalid_argument &err) {
+    EXPECT_NE(std::string(err.what()).find(needle), std::string::npos) << err.what();
+  }
+}
+}  // namespace
+
+TEST(SurfaceIPCCoreGTest, CollisionFreeCheckAcceptsSeparatedAndAdjacentTriangles)
+{
+  {
+    SurfaceIPCCore core = makeConfiguredCore();
+    const auto [V, _] = makeTwoTriangleMesh();
+    EXPECT_NO_THROW(core.validateCollisionFreeSurfacePositions(flattenPositions(V)));
+  }
+
+  {
+    // Coplanar neighbours meet along shared edges, and around each interior
+    // vertex the fan of triangles meets only at that vertex.
+    const auto [V, F] = makeFlatGrid(6);
+    SurfaceIPCCore core = makeCoreForMesh(V, F);
+    EXPECT_NO_THROW(core.validateCollisionFreeSurfacePositions(flattenPositions(V)));
+  }
+
+  {
+    // A closed octahedron: every face meets its neighbours at an angle.
+    ES::MXd V(6, 3);
+    V << 1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1;
+    ES::MXi F(8, 3);
+    F << 0, 2, 4, 2, 1, 4, 1, 3, 4, 3, 0, 4, 2, 0, 5, 1, 2, 5, 3, 1, 5, 0, 3, 5;
+    SurfaceIPCCore core = makeCoreForMesh(V, F);
+    EXPECT_NO_THROW(core.validateCollisionFreeSurfacePositions(flattenPositions(V)));
+  }
+}
+
+TEST(SurfaceIPCCoreGTest, CollisionFreeCheckRejectsTrianglesPassingThroughEachOther)
+{
+  // An edge of the second triangle pierces the interior of the first. Every
+  // point-triangle and edge-edge distance is still larger than dhat, so the
+  // barrier sees nothing.
+  ES::MXd V(6, 3);
+  V << 0, 0, 0, 1, 0, 0, 0, 1, 0,
+    0.2, 0.2, -0.5, 0.3, 0.25, 0.5, 5, 5, 0.3;
+  ES::MXi F(2, 3);
+  F << 0, 1, 2, 3, 4, 5;
+  SurfaceIPCCore core = makeCoreForMesh(V, F);
+  const ES::VXd x = flattenPositions(V);
+  EXPECT_EQ(core.computeEnergy(x), 0.0);
+  expectInvalidState(core, x, "triangle 0 intersects triangle 1");
+}
+
+TEST(SurfaceIPCCoreGTest, CollisionFreeCheckRejectsTouchingPairs)
+{
+  {
+    // A vertex lying exactly on another triangle.
+    ES::MXd V(6, 3);
+    V << 0, 0, 0, 1, 0, 0, 0, 1, 0,
+      0.25, 0.25, 0, 0.5, 0.5, 1, 0, 0.5, 1;
+    ES::MXi F(2, 3);
+    F << 0, 1, 2, 3, 4, 5;
+    SurfaceIPCCore core = makeCoreForMesh(V, F);
+    expectInvalidState(core, flattenPositions(V), "intersects");
+  }
+
+  {
+    // A surface vertex outside every triangle that touches a triangle: only
+    // the zero point-triangle distance shows it.
+    ES::MXd V(4, 3);
+    V << 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.25, 0.25, 0;
+    ES::MXi F(1, 3);
+    F << 0, 1, 2;
+    SurfaceIPCCore core = makeCoreForMesh(V, F);
+    expectInvalidState(core, flattenPositions(V), "vertex 3 touches triangle (0, 1, 2)");
+
+    ES::VXd separated = flattenPositions(V);
+    separated[11] = 1e-2;
+    EXPECT_NO_THROW(core.validateCollisionFreeSurfacePositions(separated));
+  }
+}
+
+TEST(SurfaceIPCCoreGTest, CollisionFreeCheckRejectsNeighboursOverlappingAwayFromTheirSharedBoundary)
+{
+  {
+    // Coplanar triangles sharing edge (0, 1) whose opposite vertices lie on
+    // the same side of it: one folds back over the other.
+    ES::MXd V(4, 3);
+    V << 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.3, 0.3, 0;
+    ES::MXi F(2, 3);
+    F << 0, 1, 2, 1, 0, 3;
+    SurfaceIPCCore core = makeCoreForMesh(V, F);
+    expectInvalidState(core, flattenPositions(V), "triangle 0 intersects triangle 1");
+
+    // Unfolded, they only share the edge.
+    ES::VXd unfolded = flattenPositions(V);
+    unfolded.segment<3>(9) = ES::V3d(0.5, -0.5, 0);
+    EXPECT_NO_THROW(core.validateCollisionFreeSurfacePositions(unfolded));
+  }
+
+  {
+    // Triangles sharing vertex 0 whose other parts cross.
+    ES::MXd V(5, 3);
+    V << 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.6, 0.1, -0.5, 0.1, 0.6, 0.5;
+    ES::MXi F(2, 3);
+    F << 0, 1, 2, 0, 3, 4;
+    SurfaceIPCCore core = makeCoreForMesh(V, F);
+    expectInvalidState(core, flattenPositions(V), "triangle 0 intersects triangle 1");
+
+    // Lifted entirely above the first triangle, they meet only at vertex 0.
+    ES::VXd lifted = flattenPositions(V);
+    lifted[11] = 0.5;
+    EXPECT_NO_THROW(core.validateCollisionFreeSurfacePositions(lifted));
+  }
+
+  {
+    // Duplicate faces.
+    ES::MXd V(3, 3);
+    V << 0, 0, 0, 1, 0, 0, 0, 1, 0;
+    ES::MXi F(2, 3);
+    F << 0, 1, 2, 0, 2, 1;
+    SurfaceIPCCore core = makeCoreForMesh(V, F);
+    expectInvalidState(core, flattenPositions(V), "intersects");
+  }
+}
+
+TEST(SurfaceIPCCoreGTest, CollisionFreeCheckRejectsMalformedStates)
+{
+  SurfaceIPCCore core = makeConfiguredCore();
+  EXPECT_THROW(core.validateCollisionFreeSurfacePositions(ES::VXd::Zero(3)), std::invalid_argument);
+  const auto [V, _] = makeTwoTriangleMesh();
+  ES::VXd x = flattenPositions(V);
+  x[0] = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_THROW(core.validateCollisionFreeSurfacePositions(x), std::invalid_argument);
 }

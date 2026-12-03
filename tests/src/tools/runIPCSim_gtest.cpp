@@ -4,6 +4,7 @@
 #include "barycentricCoordinates.h"
 #include "configFileJSON.h"
 #include "deformationModelEnergy.h"
+#include "embeddedSurfaceIPCPotentialEnergy.h"
 #include "initPredicates.h"
 #include "pgoLogging.h"
 #include "runIPCSimSetup.h"
@@ -148,6 +149,20 @@ void writeZeroShellRestartState(const fs::path &outputDir, int frame)
   std::ostringstream filename;
   filename << "deform" << std::setfill('0') << std::setw(4) << frame << ".u";
   ASSERT_EQ(ES::writeMatrix((outputDir / filename.str()).string().c_str(), restartState), 0);
+}
+
+// Displacements of the example shell (a flat sheet in z = 0, x in
+// [-0.5, 0.5]) that slide its left half over the right half and tilt it, so
+// the two halves pass through each other along the line y = 0.25.
+ES::VXd makeSelfIntersectingShellDisplacement(const pgo::Mesh::TriMeshGeo &mesh)
+{
+  ES::VXd u = ES::VXd::Zero(mesh.numVertices() * 3);
+  for (int vi = 0; vi < mesh.numVertices(); ++vi) {
+    const pgo::Vec3d &p = mesh.pos(vi);
+    if (p[0] < 0.0)
+      u.segment<3>(vi * 3) = ES::V3d(0.75, 0.0, (p[1] - 0.25) * 0.2);
+  }
+  return u;
 }
 
 void appendFloorFields(std::ostringstream &json, bool useFloor,
@@ -609,6 +624,85 @@ TEST(RunIPCSimCliGTest, RestartFromUTrueKeepsExistingDeformState)
   const std::string contents = readTextFile(logPath);
   EXPECT_NE(contents.find("Restarting from frame 0"), std::string::npos);
   EXPECT_EQ(contents.find("restart-from-u=false; clearing output folder"), std::string::npos);
+}
+
+TEST(RunIPCSimCliGTest, RestartStateThatPassesThroughItselfIsRejected)
+{
+  const fs::path binary = runIPCSimBinaryPath();
+  ASSERT_FALSE(binary.empty());
+  ASSERT_TRUE(fs::exists(binary));
+
+  ScopedTempDir tempDir;
+  const fs::path outputDir = tempDir.path() / "shell-output";
+  const fs::path configPath = tempDir.path() / "shell-intersecting-restart.json";
+  const fs::path logPath = outputDir / "runIPCSim.log";
+
+  pgo::Mesh::TriMeshGeo mesh;
+  ASSERT_TRUE(mesh.load((fs::path(kShellExampleDir) / "shell.obj").string()));
+  ES::MXd restartState = ES::MXd::Zero(mesh.numVertices() * 3, 3);
+  restartState.col(0) = makeSelfIntersectingShellDisplacement(mesh);
+  fs::create_directories(outputDir);
+  ASSERT_EQ(ES::writeMatrix((outputDir / "deform0000.u").string().c_str(), restartState), 0);
+  writeTextFile(configPath, addBoolConfigField(makeShellIPCConfig(tempDir.path(), 2), "restart-from-u", true));
+
+  // The barrier sees positive distances across the crossing and would carry
+  // the intersection through the whole run.
+  EXPECT_EQ(exitCodeOf(runCommand(shellExecutable(binary) + " --log " + quotePath(configPath))), 1);
+  EXPECT_FALSE(fs::exists(outputDir / "deform0001.u"));
+  ASSERT_TRUE(fs::exists(logPath));
+  const std::string contents = readTextFile(logPath);
+  EXPECT_NE(contents.find("The restart state of frame 0 is not a valid IPC state"), std::string::npos) << contents;
+  EXPECT_NE(contents.find("is not intersection-free"), std::string::npos) << contents;
+}
+
+TEST(RunIPCSimCliGTest, SelfIntersectingInitialSurfaceIsRejected)
+{
+  const fs::path binary = runIPCSimBinaryPath();
+  ASSERT_FALSE(binary.empty());
+  ASSERT_TRUE(fs::exists(binary));
+
+  ScopedTempDir tempDir;
+  const fs::path outputDir = tempDir.path() / "shell-output";
+  const fs::path configPath = tempDir.path() / "shell-intersecting-start.json";
+  const fs::path meshPath = tempDir.path() / "folded-shell.obj";
+
+  pgo::Mesh::TriMeshGeo mesh;
+  ASSERT_TRUE(mesh.load((fs::path(kShellExampleDir) / "shell.obj").string()));
+  const ES::VXd u = makeSelfIntersectingShellDisplacement(mesh);
+  for (int vi = 0; vi < mesh.numVertices(); ++vi)
+    mesh.pos(vi) += pgo::Vec3d(u[vi * 3], u[vi * 3 + 1], u[vi * 3 + 2]);
+  ASSERT_TRUE(mesh.save(meshPath.string()));
+  writeTextFile(configPath, replaceTextOnce(makeShellIPCConfig(tempDir.path(), 1),
+                              quotePath(fs::path(kShellExampleDir) / "shell.obj"), quotePath(meshPath)));
+
+  EXPECT_EQ(exitCodeOf(runCommand(shellExecutable(binary) + " --log " + quotePath(configPath))), 1);
+  EXPECT_FALSE(fs::exists(outputDir / "deform0000.u"));
+  const std::string contents = readTextFile(outputDir / "runIPCSim.log");
+  EXPECT_NE(contents.find("The initial state is not a valid IPC state"), std::string::npos) << contents;
+}
+
+TEST(RunIPCSimSetupGTest, ShippedIPCExamplesStartCollisionFree)
+{
+  initializeRunIPCSimTestEnvironment();
+  const fs::path ipcExamples = fs::path(kShellExampleDir).parent_path() / "ipc";
+  // The shell is a flat sheet: coplanar neighbouring triangles must not count
+  // as intersecting.
+  const std::vector<fs::path> configs{
+    ipcExamples / "shell" / "shell-ipc.json",
+    ipcExamples / "tet" / "box-hang" / "box-ipc.json",
+    ipcExamples / "tet" / "box-squash" / "box-ipc.json",
+    ipcExamples / "cubic" / "box-hang" / "box-ipc.json",
+    ipcExamples / "cubic" / "box-squash" / "box-ipc.json",
+    ipcExamples / "cubic" / "box-with-sphere" / "box-ipc.json",
+  };
+  for (const fs::path &configPath : configs) {
+    SCOPED_TRACE(configPath.string());
+    pgo::ConfigFileJSON config;
+    ASSERT_TRUE(config.open(configPath.string().c_str()));
+    const bool isVolume = config.exist("tet-mesh") || config.exist("cubic-mesh");
+    const auto context = isVolume ? pgo::RunIPCSim::buildVolumeIpcSimulation(config) : pgo::RunIPCSim::buildShellIpcSimulation(config);
+    EXPECT_NO_THROW(context.collisionHandler->validateCollisionFreeState(ES::VXd::Zero(context.simulationRestPosition.size())));
+  }
 }
 
 TEST(RunIPCSimCliGTest, FloorEnabledLogPrintsFloorParameters)

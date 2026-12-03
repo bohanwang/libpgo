@@ -355,6 +355,17 @@ try {
       std::cout << "No restart state found in " << outputFolder << ". Starting from frame 0." << std::endl;
     }
 
+    // IPC keeps a collision-free surface collision-free; it cannot separate
+    // triangles that already pass through each other.
+    try {
+      collisionHandler->validateCollisionFreeState(u);
+    }
+    catch (const std::invalid_argument &err) {
+      if (frameStart >= 0)
+        throw std::runtime_error(fmt::format("The restart state of frame {} is not a valid IPC state: {}", frameStart, err.what()));
+      throw std::runtime_error(fmt::format("The initial state is not a valid IPC state: {}", err.what()));
+    }
+
     usurf = u;
 
     // A single-step run applies the full attachment and object movement in

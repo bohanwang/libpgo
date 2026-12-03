@@ -251,6 +251,18 @@ int main(int argc, char *argv[])
     else if (frameStart < 0)
       std::cout << "Starting from frame 0." << std::endl;
 
+    // The barrier and CCD keep a collision-free surface collision-free; they
+    // cannot separate triangles that already pass through each other, and a
+    // pair at zero distance leaves no feasible step.
+    try {
+      context.collisionHandler->validateCollisionFreeState(u);
+    }
+    catch (const std::invalid_argument &err) {
+      if (frameStart >= 0)
+        throw std::runtime_error(fmt::format("The restart state of frame {} is not a valid IPC state: {}", frameStart, err.what()));
+      throw std::runtime_error(fmt::format("The initial state is not a valid IPC state: {}", err.what()));
+    }
+
     const double ratioDenom = numSimSteps > 1 ? static_cast<double>(numSimSteps - 1) : 1.0;
 
     bool executedStep = false;

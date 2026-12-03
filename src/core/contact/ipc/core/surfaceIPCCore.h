@@ -65,6 +65,12 @@ public:
   void computeHessianWithPreparedPairs(EigenSupport::SpMatD &H_surf) const;
   void computeAllWithPreparedPairs(double &energy, VXd &g_surf, SpMatD &H_surf) const;
   double computeMaxStepSize(EigenSupport::ConstRefVecXd x_surf, EigenSupport::ConstRefVecXd dx_surf) const;
+  // Throws std::invalid_argument unless x_surf is a valid state to start
+  // stepping from: no two triangles intersect away from the vertices or edge
+  // they share, and no point-triangle or edge-edge pair is at zero distance.
+  // The barrier and CCD only keep a collision-free state collision-free; an
+  // intersecting start stays intersecting and a touching pair stalls CCD.
+  void validateCollisionFreeSurfacePositions(EigenSupport::ConstRefVecXd x_surf) const;
   std::int64_t getContactClampCount() const { return contactClampCount_.load(std::memory_order_relaxed); }
   double getMinContactFeasibleAlphaThisSolve() const { return minContactFeasibleAlphaThisSolve_.load(std::memory_order_relaxed); }
   void resetContactMaxStepStats() const;

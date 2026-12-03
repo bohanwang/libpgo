@@ -32,6 +32,13 @@ EmbeddedSurfaceIPCPotentialEnergy::EmbeddedSurfaceIPCPotentialEnergy(
   surfaceIPCCore_.setMesh(surfaceRestVertices, surfaceTriangles);
 }
 
+void EmbeddedSurfaceIPCPotentialEnergy::validateCollisionFreeState(EigenSupport::ConstRefVecXd simulationDisplacements) const
+{
+  validateSimulationDisplacementSize(simulationDisplacements);
+  surfaceIPCCore_.validateCollisionFreeSurfacePositions(
+    computeSurfacePositionsFromSimulationDisplacements(simulationDisplacements));
+}
+
 void EmbeddedSurfaceIPCPotentialEnergy::ensurePreparedForSurfacePositions(
   EigenSupport::ConstRefVecXd surfacePositions) const
 {

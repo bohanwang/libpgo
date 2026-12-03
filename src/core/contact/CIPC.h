@@ -50,6 +50,11 @@ public:
   std::int64_t getContactClampCount() const { return core.getContactClampCount(); }
   double getMinContactFeasibleAlphaThisSolve() const { return core.getMinContactFeasibleAlphaThisSolve(); }
   void resetContactMaxStepStats() const { core.resetContactMaxStepStats(); }
+  // Throws std::invalid_argument unless the surface at x (positions, or
+  // displacements when isInputDisp) is collision-free; see
+  // SurfaceIPCCore::validateCollisionFreeSurfacePositions. The floor is not
+  // checked.
+  void validateCollisionFreeState(EigenSupport::ConstRefVecXd x) const;
 
   virtual int isHessianTopologyFixed() const override { return 0; }
   virtual void hessianDirect(EigenSupport::ConstRefVecXd x, EigenSupport::SpMatD &hess) const override;

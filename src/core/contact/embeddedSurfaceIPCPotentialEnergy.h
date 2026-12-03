@@ -31,6 +31,12 @@ public:
   double getMinContactFeasibleAlphaThisSolve() const { return surfaceIPCCore_.getMinContactFeasibleAlphaThisSolve(); }
   void resetContactMaxStepStats() const { surfaceIPCCore_.resetContactMaxStepStats(); }
 
+  // Throws std::invalid_argument unless the embedded surface at these
+  // simulation displacements is collision-free (see
+  // SurfaceIPCCore::validateCollisionFreeSurfacePositions). Call it on every
+  // state a simulation starts or restarts from.
+  void validateCollisionFreeState(EigenSupport::ConstRefVecXd simulationDisplacements) const;
+
 private:
   virtual double computeSurfaceEnergy(EigenSupport::ConstRefVecXd surfacePositions) const override;
   virtual void computeSurfaceGradient(

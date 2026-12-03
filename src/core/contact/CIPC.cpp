@@ -66,6 +66,14 @@ VXd CIPCPotentialEnergy::toSurfacePositions(EigenSupport::ConstRefVecXd x) const
   return isInputDisp ? VXd(restPosition + x) : VXd(x);
 }
 
+void CIPCPotentialEnergy::validateCollisionFreeState(EigenSupport::ConstRefVecXd x) const
+{
+  if (x.size() != static_cast<Eigen::Index>(restPosition.size()))
+    throw std::invalid_argument("CIPCPotentialEnergy state size must equal 3 * numSurfaceVertices.");
+  syncCoreParametersFromWrapper();
+  core.validateCollisionFreeSurfacePositions(toSurfacePositions(x));
+}
+
 VXd CIPCPotentialEnergy::toSurfaceDisplacements(EigenSupport::ConstRefVecXd dx) const
 {
   return VXd(dx);

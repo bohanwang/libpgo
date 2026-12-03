@@ -878,6 +878,34 @@ TEST(RunShellSimCliGTest, InvalidRestartStateAndConfigEntriesAreRejected)
   EXPECT_EQ(exitCodeOf(runCommand(command)), 1);
 }
 
+TEST(RunShellSimCliGTest, SelfIntersectingInitialSurfaceIsRejected)
+{
+  const fs::path binary = runShellSimBinaryPath();
+  ASSERT_FALSE(binary.empty());
+  ASSERT_TRUE(fs::exists(binary));
+
+  ScopedTempDir tempDir;
+  const fs::path configPath = tempDir.path() / "shell-intersecting.json";
+  const fs::path outputDir = tempDir.path() / "shell-output";
+  const fs::path meshPath = tempDir.path() / "folded-shell.obj";
+  const fs::path fixedVerticesPath = shellExampleDir() / "shell-fixed.txt";
+
+  // Slide the left half of the flat example sheet (x < 0) over the right half
+  // and tilt it, so the halves pass through each other along y = 0.25.
+  pgo::Mesh::TriMeshGeo mesh;
+  ASSERT_TRUE(mesh.load((shellExampleDir() / "shell.obj").string()));
+  for (int vi = 0; vi < mesh.numVertices(); vi++) {
+    pgo::Vec3d &p = mesh.pos(vi);
+    if (p[0] < 0.0)
+      p += pgo::Vec3d(0.75, 0.0, (p[1] - 0.25) * 0.2);
+  }
+  ASSERT_TRUE(mesh.save(meshPath.string()));
+
+  writeTextFile(configPath, makeShellSimConfig(meshPath, fixedVerticesPath, outputDir, 1, 1));
+  EXPECT_EQ(exitCodeOf(runCommand(shellExecutable(binary) + " " + quotePath(configPath))), 1);
+  EXPECT_FALSE(fs::exists(outputDir / "deform0000.u"));
+}
+
 TEST(RunSimCliGTest, MissingConfigAndMalformedEntriesExitWithError)
 {
   const fs::path binary = runSimBinaryPath();

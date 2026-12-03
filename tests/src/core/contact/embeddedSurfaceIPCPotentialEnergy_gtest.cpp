@@ -414,3 +414,23 @@ TEST(EmbeddedSurfaceIPCPotentialEnergyGTest, InvalidEmbeddingRowsThrow)
     EmbeddedSurfaceIPCPotentialEnergy(V, F, W, makeParams()),
     std::invalid_argument);
 }
+
+TEST(EmbeddedSurfaceIPCPotentialEnergyGTest, ValidatesTheEmbeddedSurfaceOfAState)
+{
+  const auto [V, F] = makeTwoTriangleMesh();
+  const int n3 = static_cast<int>(V.rows()) * 3;
+  EmbeddedSurfaceIPCPotentialEnergy energy(V, F, makeIdentityEmbedding(n3), makeParams());
+  EXPECT_NO_THROW(energy.validateCollisionFreeState(ES::VXd::Zero(n3)));
+
+  // Move vertex 4 to (0.3, 0.3, -0.5): edge (3, 4) then pierces the first
+  // triangle.
+  ES::VXd u = ES::VXd::Zero(n3);
+  u.segment<3>(4 * 3) = ES::V3d(0.3, 0.3, -0.5) - V.row(4).transpose();
+  EXPECT_THROW(energy.validateCollisionFreeState(u), std::invalid_argument);
+  EXPECT_THROW(energy.validateCollisionFreeState(ES::VXd::Zero(n3 + 3)), std::invalid_argument);
+
+  CIPCPotentialEnergy wrapper(0.1, 2.0, true);
+  wrapper.setMesh(V, F);
+  EXPECT_NO_THROW(wrapper.validateCollisionFreeState(ES::VXd::Zero(n3)));
+  EXPECT_THROW(wrapper.validateCollisionFreeState(u), std::invalid_argument);
+}
