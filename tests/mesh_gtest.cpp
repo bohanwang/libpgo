@@ -704,6 +704,38 @@ TEST(MeshGTest, TetInertiaTensorHasTheProductsOfInertiaInPlace)
   EXPECT_LT((inertia - box).norm(), 1e-10) << inertia;
 }
 
+TEST(MeshGTest, TetInertiaPartitionSplitsAlongTheAxisOfLeastInertia)
+{
+  // Four thin needles of length L along z, centered at (+-1, 0, +-h). As
+  // solids they have I_xx = 4 h^2 + 4 (3 L^2 / 80) = 4.96 and I_zz = 4.00
+  // (per unit mass), so the first split is across z. Counting each needle's
+  // own inertia only a sixth as much (I_xx = 2.96) would split across x.
+  const double L = 4, w = 0.01, h = 0.8;
+  const Vec3d centers[4] = { Vec3d(-1, 0, -h), Vec3d(-1, 0, h), Vec3d(1, 0, -h), Vec3d(1, 0, h) };
+  const Vec3d needle[4] = { Vec3d(0, 0, 0), Vec3d(w, 0, 0), Vec3d(0, w, 0), Vec3d(0, 0, L) };
+  const Vec3d needleCenter = pgo::Mesh::getTetCenterOfMass(needle[0], needle[1], needle[2], needle[3]);
+  std::vector<Vec3d> positions;
+  std::vector<pgo::Vec4i> tets;
+  for (const Vec3d &c : centers) {
+    const int base = static_cast<int>(positions.size());
+    for (const Vec3d &v : needle)
+      positions.push_back(c + v - needleCenter);
+    tets.emplace_back(base, base + 1, base + 2, base + 3);
+  }
+  const pgo::Mesh::TetMeshGeo mesh(positions, tets);
+
+  pgo::Mesh::TetMeshBVTree tree;
+  tree.buildByInertiaPartition(mesh.ref(), INT_MAX, 2);
+  const int root = tree.getRootNodeID();
+  ASSERT_EQ(tree.getNumChildNodes(root), 2);
+  for (int j = 0; j < 2; j++) {
+    const int child = tree.getChildNodeID(root, j);
+    ASSERT_EQ(tree.getNumElements(child), 2);
+    const int a = tree.getElementID(child, 0), b = tree.getElementID(child, 1);
+    EXPECT_EQ(centers[a][2] > 0, centers[b][2] > 0) << "child " << j << " holds needles " << a << " and " << b;
+  }
+}
+
 TEST(MeshGTest, ORectKeyReverseFlipsTheCycle)
 {
   using pgo::Mesh::OEdgeKey;

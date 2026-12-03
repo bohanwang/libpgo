@@ -1006,7 +1006,8 @@ void TetMeshBVTree::buildByInertiaPartition(const TetMeshRef tetMesh, int maxDep
     Vec3d v0 = tetMesh.pos(i, 0), v1 = tetMesh.pos(i, 1), v2 = tetMesh.pos(i, 2), v3 = tetMesh.pos(i, 3);
     tetVolume[i] = getTetVolume(v0, v1, v2, v3);
     tetCenterOfMass[i] = getTetCenterOfMass(v0, v1, v2, v3);
-    tetInertia[i] = getTetInertiaTensorAroundCOM(v0, v1, v2, v3, tetCenterOfMass[i], tetVolume[i]);
+    // the tensor takes the tet determinant, 6 times the volume (the mass here)
+    tetInertia[i] = getTetInertiaTensorAroundCOM(v0, v1, v2, v3, tetCenterOfMass[i], 6.0 * tetVolume[i]);
   }
 
   auto subdivide = [&](const std::vector<int> &elementList, const BoundingBox &bb,
