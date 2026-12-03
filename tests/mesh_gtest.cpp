@@ -4,6 +4,7 @@
 #include "geometryQuery.h"
 #include "initPredicates.h"
 #include "pointInsideOutsideQuery.h"
+#include "tetMeshGeo.h"
 #include "triangle.h"
 #include "triMeshGeo.h"
 #include "triMeshNeighbor.h"
@@ -232,4 +233,119 @@ TEST(MeshGTest, InsideOutsideQueryIgnoresZeroAreaSliver)
   EXPECT_EQ(wrong, 0) << "out of " << total;
   EXPECT_FALSE(query.isPointInside(Vec3d(0.5, 0.5, -0.5)));
   EXPECT_TRUE(query.isPointInside(Vec3d(0.2, 0.2, 0.2)));
+}
+
+namespace
+{
+// independent reference: 0 if the barycentric weights are all non-negative,
+// otherwise the closest of the four faces
+double referenceSquaredDistanceToTet(const Vec3d &q, const Vec3d &a, const Vec3d &b, const Vec3d &c, const Vec3d &d)
+{
+  using pgo::Mesh::getSquaredDistanceToTriangle;
+  if (pgo::Mesh::getTetDeterminant(a, b, c, d) != 0.0) {
+    double w[4];
+    pgo::Mesh::getTetBarycentricWeights(q, a, b, c, d, w);
+    if (w[0] >= 0 && w[1] >= 0 && w[2] >= 0 && w[3] >= 0)
+      return 0.0;
+  }
+  return std::min({ getSquaredDistanceToTriangle(q, b, c, d), getSquaredDistanceToTriangle(q, a, c, d),
+    getSquaredDistanceToTriangle(q, a, b, d), getSquaredDistanceToTriangle(q, a, b, c) });
+}
+
+// Kuhn subdivision of an n^3 grid of unit cubes into 6 tets per cube, all
+// with the requested orientation
+pgo::Mesh::TetMeshGeo makeKuhnGrid(int n, bool positive)
+{
+  std::vector<Vec3d> positions;
+  std::vector<pgo::Vec4i> tets;
+  auto id = [n](int i, int j, int k) { return (i * (n + 1) + j) * (n + 1) + k; };
+  for (int i = 0; i <= n; i++)
+    for (int j = 0; j <= n; j++)
+      for (int k = 0; k <= n; k++)
+        positions.emplace_back(i, j, k);
+  const int perms[6][3] = { { 0, 1, 2 }, { 0, 2, 1 }, { 1, 0, 2 }, { 1, 2, 0 }, { 2, 0, 1 }, { 2, 1, 0 } };
+  for (int i = 0; i < n; i++)
+    for (int j = 0; j < n; j++)
+      for (int k = 0; k < n; k++)
+        for (const auto &perm : perms) {
+          int c[3] = { i, j, k };
+          pgo::Vec4i t;
+          t[0] = id(c[0], c[1], c[2]);
+          for (int s = 0; s < 3; s++) {
+            c[perm[s]]++;
+            t[s + 1] = id(c[0], c[1], c[2]);
+          }
+          const double det = pgo::Mesh::getTetDeterminant(positions[t[0]], positions[t[1]], positions[t[2]], positions[t[3]]);
+          if ((det > 0) != positive)
+            std::swap(t[2], t[3]);
+          tets.push_back(t);
+        }
+  return pgo::Mesh::TetMeshGeo(positions, tets);
+}
+}  // namespace
+
+TEST(MeshGTest, SquaredDistanceToTetIsExactForAnyOrientationAndShape)
+{
+  using pgo::Mesh::getSquaredDistanceToTet;
+
+  // flat, positively oriented: the first separating face is far from the closest one
+  const Vec3d a(0, 0, 0), b(10, 0, 0), c(5, 0.1, 0), d(5, 0.05, 1);
+  ASSERT_GT(pgo::Mesh::getTetDeterminant(a, b, c, d), 0.0);
+  EXPECT_NEAR(getSquaredDistanceToTet(Vec3d(8, 1, 0.5), a, b, c, d), referenceSquaredDistanceToTet(Vec3d(8, 1, 0.5), a, b, c, d), 1e-12);
+  EXPECT_LT(getSquaredDistanceToTet(Vec3d(8, 1, 0.5), a, b, c, d), 1.0);
+
+  // negatively oriented unit tet: interior points are at distance 0
+  const Vec3d A(0, 0, 0), B(1, 0, 0), C(0, 1, 0), D(0, 0, 1);
+  ASSERT_LT(pgo::Mesh::getTetDeterminant(A, B, D, C), 0.0);
+  EXPECT_EQ(getSquaredDistanceToTet(Vec3d(0.1, 0.1, 0.1), A, B, D, C), 0.0);
+  EXPECT_EQ(getSquaredDistanceToTet(Vec3d(0.1, 0.1, 0.1), A, B, C, D), 0.0);
+  EXPECT_NEAR(getSquaredDistanceToTet(Vec3d(-1, 0.2, 0.2), A, B, D, C), 1.0, 1e-15);
+
+  // exactly flat tet (four coplanar points): distance to the quadrilateral they span
+  const Vec3d P(0, 0, 0), Q(2, 0, 0), R(2, 2, 0), S(0, 2, 0);
+  EXPECT_EQ(pgo::Mesh::getTetDeterminant(P, Q, R, S), 0.0);
+  EXPECT_NEAR(getSquaredDistanceToTet(Vec3d(1.5, 1.6, 3), P, Q, R, S), 9.0, 1e-12);
+  EXPECT_NEAR(getSquaredDistanceToTet(Vec3d(1.5, 1.6, 0), P, Q, R, S), 0.0, 1e-24);
+  EXPECT_NEAR(getSquaredDistanceToTet(Vec3d(3, 1, 0), P, Q, R, S), 1.0, 1e-12);
+
+  const std::vector<std::array<Vec3d, 4>> tets = {
+    { a, b, c, d },
+    { a, b, d, c },
+    { A, B, C, D },
+    { A, B, D, C },
+    { Vec3d(0.3, -0.2, 0.1), Vec3d(1.4, 0.3, -0.3), Vec3d(0.1, 1.2, 0.4), Vec3d(0.6, 0.4, 1.5) },
+    { Vec3d(0.3, -0.2, 0.1), Vec3d(0.1, 1.2, 0.4), Vec3d(1.4, 0.3, -0.3), Vec3d(0.6, 0.4, 1.5) },
+    { P, Q, R, S },
+  };
+  for (size_t ti = 0; ti < tets.size(); ti++) {
+    const auto &t = tets[ti];
+    for (const Vec3d &q : makeQueryLattice(Vec3d(-2, -2, -2), Vec3d(11, 3, 3), 13)) {
+      const double expected = referenceSquaredDistanceToTet(q, t[0], t[1], t[2], t[3]);
+      ASSERT_NEAR(getSquaredDistanceToTet(q, t[0], t[1], t[2], t[3]), expected, 1e-12 * (1.0 + expected))
+        << "tet " << ti << ", q = " << q.transpose();
+    }
+  }
+}
+
+TEST(MeshGTest, ClosestTetQueryFindsTheContainingTetForEitherOrientation)
+{
+  for (bool positive : { true, false }) {
+    const pgo::Mesh::TetMeshGeo mesh = makeKuhnGrid(3, positive);
+    pgo::Mesh::TetMeshBVTree tree;
+    tree.buildByInertiaPartition(mesh.ref());
+
+    int wrong = 0, total = 0;
+    for (const Vec3d &q : makeQueryLattice(Vec3d(-1, -1, -1), Vec3d(4, 4, 4), 15)) {
+      double best = std::numeric_limits<double>::infinity();
+      for (int e = 0; e < mesh.numTets(); e++)
+        best = std::min(best, referenceSquaredDistanceToTet(q, mesh.pos(e, 0), mesh.pos(e, 1), mesh.pos(e, 2), mesh.pos(e, 3)));
+      const int e = tree.getClosestTet(mesh.ref(), q);
+      ASSERT_GE(e, 0);
+      const double got = referenceSquaredDistanceToTet(q, mesh.pos(e, 0), mesh.pos(e, 1), mesh.pos(e, 2), mesh.pos(e, 3));
+      if (got > best + 1e-12)
+        wrong++;
+      total++;
+    }
+    EXPECT_EQ(wrong, 0) << (positive ? "positive" : "negative") << " orientation, out of " << total;
+  }
 }

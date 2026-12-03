@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "barycentricCoordinates.h"
+#include "tetMesh.h"
 
 #include <chrono>
 #include <filesystem>
@@ -64,4 +65,27 @@ TEST(BarycentricCoordinatesGTest, SavedWeightsCanBeLoadedAndTurnedIntoAMatrix)
 
   std::error_code ec;
   fs::remove(path, ec);
+}
+
+TEST(BarycentricCoordinatesGTest, TetMeshClosestElementUsesTheTrueTetDistance)
+{
+  using pgo::Vec3d;
+  using pgo::Vec4i;
+  // tet 0 is flat; for q its first separating face is ~3.1 away, but its
+  // closest face is ~1 away. Tet 1 is 2 away.
+  const std::vector<Vec3d> vertices = {
+    Vec3d(0, 0, 0), Vec3d(10, 0, 0), Vec3d(5, 0.1, 0), Vec3d(5, 0.05, 1),
+    Vec3d(8, 3, 0.5), Vec3d(9, 3, 0.5), Vec3d(8, 4, 0.5), Vec3d(8, 3, 1.5),
+  };
+  const std::vector<Vec4i> elements = { Vec4i(0, 1, 2, 3), Vec4i(4, 5, 6, 7) };
+  pgo::VolumetricMeshes::TetMesh mesh(vertices, elements);
+
+  const Vec3d q(8, 1, 0.5);
+  EXPECT_LT(mesh.getContainingElement(q), 0);
+  EXPECT_EQ(mesh.getClosestElement(q), 0);
+
+  // the same holds with tet 0 negatively oriented
+  const std::vector<Vec4i> flipped = { Vec4i(0, 1, 3, 2), Vec4i(4, 5, 6, 7) };
+  pgo::VolumetricMeshes::TetMesh flippedMesh(vertices, flipped);
+  EXPECT_EQ(flippedMesh.getClosestElement(q), 0);
 }

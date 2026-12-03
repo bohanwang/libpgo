@@ -183,6 +183,8 @@ inline Vec3d getTetCenterOfMass(const Vec3d &a, const Vec3d &b, const Vec3d &c, 
 // compute barycentric weights of tet <a,b,c,d> for queryPoint
 void getTetBarycentricWeights(const Vec3d &queryPoint, const Vec3d &a, const Vec3d &b, const Vec3d &c, const Vec3d &d, double weight[4]);
 
+// squared distance from queryPoint to the solid tet <a,b,c,d>: 0 inside or on it (for either orientation),
+// otherwise the distance to the closest of its four faces; flat tets are handled as well
 double getSquaredDistanceToTet(const Vec3d &queryPoint, const Vec3d &a, const Vec3d &b, const Vec3d &c, const Vec3d &d);
 
 // assuming numVtx > 0

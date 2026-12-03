@@ -2,6 +2,10 @@
 
 #include "pgo_c.h"
 
+#include <algorithm>
+#include <array>
+#include <vector>
+
 namespace
 {
 constexpr const char *kTorusVegPath = LIBPGO_TEST_TORUS_VEG;
@@ -92,4 +96,77 @@ TEST(PgoCTest, RunSimFromConfigReportsAMissingConfig)
 
   EXPECT_NE(pgo_run_sim_from_config("no-such-config-for-pgo-c-gtest.json"), 0);
   EXPECT_NE(pgo_run_sim_from_config(nullptr), 0);
+}
+
+TEST(PgoCTest, TetMeshBarycentricWeightsUseTheContainingTetForNegativelyOrientedTets)
+{
+  pgo_init();
+
+  // a 3x3x3 grid of unit cubes, each split into 6 tets around its diagonal,
+  // all negatively oriented
+  const int g = 3;
+  auto id = [g](int i, int j, int k) { return (i * (g + 1) + j) * (g + 1) + k; };
+  std::vector<double> vertices;
+  for (int i = 0; i <= g; i++)
+    for (int j = 0; j <= g; j++)
+      for (int k = 0; k <= g; k++)
+        vertices.insert(vertices.end(), { double(i), double(j), double(k) });
+  auto det = [&](const std::array<int, 4> &t) {
+    const double *a = &vertices[t[0] * 3], *b = &vertices[t[1] * 3], *c = &vertices[t[2] * 3], *d = &vertices[t[3] * 3];
+    const double u[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] };
+    const double v[3] = { c[0] - a[0], c[1] - a[1], c[2] - a[2] };
+    const double w[3] = { d[0] - a[0], d[1] - a[1], d[2] - a[2] };
+    return w[0] * (u[1] * v[2] - u[2] * v[1]) + w[1] * (u[2] * v[0] - u[0] * v[2]) + w[2] * (u[0] * v[1] - u[1] * v[0]);
+  };
+  const int perms[6][3] = { { 0, 1, 2 }, { 0, 2, 1 }, { 1, 0, 2 }, { 1, 2, 0 }, { 2, 0, 1 }, { 2, 1, 0 } };
+  std::vector<int> tets;
+  for (int i = 0; i < g; i++)
+    for (int j = 0; j < g; j++)
+      for (int k = 0; k < g; k++)
+        for (const auto &perm : perms) {
+          int c[3] = { i, j, k };
+          std::array<int, 4> t{ id(i, j, k), 0, 0, 0 };
+          for (int s = 0; s < 3; s++) {
+            c[perm[s]]++;
+            t[s + 1] = id(c[0], c[1], c[2]);
+          }
+          if (det(t) > 0)
+            std::swap(t[2], t[3]);
+          ASSERT_LT(det(t), 0.0);
+          tets.insert(tets.end(), t.begin(), t.end());
+        }
+  const int numTets = int(tets.size() / 4);
+
+  auto tetmesh = pgo_create_tetmeshgeo(int(vertices.size() / 3), vertices.data(), numTets, tets.data());
+  ASSERT_NE(tetmesh, nullptr);
+
+  const int n = 12;
+  std::vector<double> queries;
+  for (int i = 0; i < n; i++)
+    for (int j = 0; j < n; j++)
+      for (int k = 0; k < n; k++)
+        queries.insert(queries.end(), { g * (i + 0.5) / n, g * (j + 0.37) / n, g * (k + 0.71) / n });
+  const int numQueries = int(queries.size() / 3);
+  std::vector<double> weights(numQueries * 4);
+  std::vector<int> elements(numQueries);
+  pgo_tetmesh_barycentric_weights(tetmesh, numQueries, queries.data(), weights.data(), elements.data());
+
+  int outside = 0;
+  for (int qi = 0; qi < numQueries; qi++) {
+    const double *w = &weights[qi * 4];
+    ASSERT_GE(elements[qi], 0);
+    ASSERT_LT(elements[qi], numTets);
+    EXPECT_NEAR(w[0] + w[1] + w[2] + w[3], 1.0, 1e-12);
+    if (*std::min_element(w, w + 4) < -1e-12)
+      outside++;
+    for (int dim = 0; dim < 3; dim++) {
+      double x = 0;
+      for (int vi = 0; vi < 4; vi++)
+        x += w[vi] * vertices[tets[elements[qi] * 4 + vi] * 3 + dim];
+      EXPECT_NEAR(x, queries[qi * 3 + dim], 1e-12);
+    }
+  }
+  EXPECT_EQ(outside, 0) << "interior queries interpolated from a tet that does not contain them, out of " << numQueries;
+
+  pgo_destroy_tetmeshgeo(tetmesh);
 }

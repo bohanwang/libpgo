@@ -514,31 +514,35 @@ void getTetBarycentricWeights(const Vec3d &queryPoint, const Vec3d &a, const Vec
 
 double getSquaredDistanceToTet(const Vec3d &queryPoint, const Vec3d &a, const Vec3d &b, const Vec3d &c, const Vec3d &d)
 {
-  //  const int OTetKey::tetFaceIndex[4][3] =  { { 1, 2, 3 }, { 0, 3, 2 }, { 0, 1, 3 }, { 0, 2, 1 } };
-  Vec3d diff = queryPoint - a;
-  Vec3d scaledTriNormal = getTriangleScaledNormal(a, d, c);  // the tet face opposite vertex b
-  double scaledSignedDistance = diff.dot(scaledTriNormal);   // the scaled signed distance from queryPoint to the face
-  if (scaledSignedDistance > 0)                              // it the vertex is outside this tet face,
-                                                             // then the distance to the tet is the distance to this face
-    return getSquaredDistanceToTriangle(queryPoint, a, d, c);
+  // The query point is inside (or on) the tet iff each tet obtained by
+  // replacing one vertex with the query point has the orientation of the
+  // tet itself, or is flat. This holds for either orientation.
+  const double tetDet = getTetDeterminant(a, b, c, d);
+  if (tetDet != 0.0) {
+    const double subDets[4] = {
+      getTetDeterminant(queryPoint, b, c, d),
+      getTetDeterminant(a, queryPoint, c, d),
+      getTetDeterminant(a, b, queryPoint, d),
+      getTetDeterminant(a, b, c, queryPoint),
+    };
+    bool inside = true;
+    for (double subDet : subDets) {
+      if (tetDet > 0 ? subDet < 0 : subDet > 0) {
+        inside = false;
+        break;
+      }
+    }
+    if (inside)
+      return 0.0;
+  }
 
-  scaledTriNormal = getTriangleScaledNormal(a, b, d);  // tet face opposite vertex c
-  scaledSignedDistance = diff.dot(scaledTriNormal);
-  if (scaledSignedDistance > 0)
-    return getSquaredDistanceToTriangle(queryPoint, a, b, d);
-
-  scaledTriNormal = getTriangleScaledNormal(a, c, b);  // tet face opposite vertex d
-  scaledSignedDistance = diff.dot(scaledTriNormal);
-  if (scaledSignedDistance > 0)
-    return getSquaredDistanceToTriangle(queryPoint, a, c, b);
-
-  diff = queryPoint - b;
-  scaledTriNormal = getTriangleScaledNormal(b, c, d);  // tet face opposite vertex a
-  scaledSignedDistance = diff.dot(scaledTriNormal);
-  if (scaledSignedDistance > 0)
-    return getSquaredDistanceToTriangle(queryPoint, b, c, d);
-
-  return 0.0;  // otherwise, queryPoint is inside the tet
+  // Outside, or a flat tet: the closest point lies on the boundary, so take
+  // the minimum over the four faces. (The first face whose plane separates
+  // the point from the tet is not necessarily the closest one.) For a flat
+  // tet the faces cover its whole extent, so this is exact as well.
+  return std::min(
+    std::min(getSquaredDistanceToTriangle(queryPoint, b, c, d), getSquaredDistanceToTriangle(queryPoint, a, d, c)),
+    std::min(getSquaredDistanceToTriangle(queryPoint, a, b, d), getSquaredDistanceToTriangle(queryPoint, a, c, b)));
 }
 
 Mat3d getTetInertiaTensorAroudOrigin(const Vec3d &a, const Vec3d &b, const Vec3d &c, const Vec3d &d, double tetDeterminant)
