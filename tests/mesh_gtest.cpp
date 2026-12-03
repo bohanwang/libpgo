@@ -4,6 +4,7 @@
 #include "geometryQuery.h"
 #include "initPredicates.h"
 #include "pointInsideOutsideQuery.h"
+#include "rectKey.h"
 #include "tetMeshGeo.h"
 #include "triangle.h"
 #include "triMeshGeo.h"
@@ -659,4 +660,28 @@ TEST(MeshGTest, TetInertiaTensorHasTheProductsOfInertiaInPlace)
   EXPECT_NEAR(mass, side.prod(), 1e-12);
   EXPECT_LT((com - (lo + center)).norm(), 1e-12);
   EXPECT_LT((inertia - box).norm(), 1e-10) << inertia;
+}
+
+TEST(MeshGTest, ORectKeyReverseFlipsTheCycle)
+{
+  using pgo::Mesh::OEdgeKey;
+  using pgo::Mesh::ORectKey;
+  const std::array<int, 4> quads[] = { { 0, 1, 2, 3 }, { 5, 2, 7, 3 }, { 9, 4, 6, 1 } };
+  for (const auto &q : quads) {
+    const ORectKey key(q[0], q[1], q[2], q[3]);
+    ORectKey reversed = key;
+    reversed.reverse();
+    EXPECT_TRUE(reversed == key.getReversedRectKey());
+    EXPECT_TRUE(reversed == ORectKey(q[3], q[2], q[1], q[0]));
+    // every directed edge of the quad appears flipped in the reversed key
+    for (int i = 0; i < 4; i++) {
+      const OEdgeKey edge = key.oEdgeKey(i);
+      bool found = false;
+      for (int j = 0; j < 4; j++)
+        found = found || reversed.oEdgeKey(j) == OEdgeKey(edge[1], edge[0]);
+      EXPECT_TRUE(found) << "edge " << i << " of quad " << q[0] << " " << q[1] << " " << q[2] << " " << q[3];
+    }
+    reversed.reverse();
+    EXPECT_TRUE(reversed == key);
+  }
 }

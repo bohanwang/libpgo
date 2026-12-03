@@ -104,7 +104,7 @@ struct ORectKey
   bool hasOEdge(const OEdgeKey &edge) const;
   bool hasUEdge(const UEdgeKey &edge) const;
 
-  inline void reverse() { std::swap(v[1], v[2]); }                                         // reverse the orientation
+  inline void reverse() { std::swap(v[1], v[3]); }                                         // reverse the orientation
   inline ORectKey getReversedRectKey() const { return ORectKey(v[0], v[3], v[2], v[1]); }  // return reversed rectKey
 
   // rotate v0-v3 so that they share the same cyclic order but v0 = min(v0,v1,v2,v3)
