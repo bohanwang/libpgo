@@ -95,6 +95,28 @@ public:
   double computeMaxStepSize(ES::ConstRefVecXd, ES::ConstRefVecXd) const override { return 1.0; }
 };
 
+// 0.5 (x - 10)^2 for x <= 4 and NaN beyond, like a barrier evaluated outside
+// its domain: the full Newton step from x < 4 lands in the NaN region.
+class NaNBeyondEnergy final : public NO::PotentialEnergy
+{
+public:
+  double func(ES::ConstRefVecXd x) const override
+  {
+    return x[0] <= 4.0 ? 0.5 * (x[0] - 10.0) * (x[0] - 10.0) : std::numeric_limits<double>::quiet_NaN();
+  }
+  void gradient(ES::ConstRefVecXd x, ES::RefVecXd gradient) const override { gradient[0] = x[0] - 10.0; }
+  void hessian(ES::ConstRefVecXd, ES::SpMatD &hessian) const override { hessian.coeffRef(0, 0) = 1.0; }
+  void createHessian(ES::SpMatD &hessian) const override
+  {
+    hessian.resize(1, 1);
+    hessian.insert(0, 0) = 0.0;
+    hessian.makeCompressed();
+  }
+  void getDOFs(std::vector<int> &dofs) const override { dofs = { 0 }; }
+  int getNumDOFs() const override { return 1; }
+  double computeMaxStepSize(ES::ConstRefVecXd, ES::ConstRefVecXd) const override { return 1.0; }
+};
+
 class NonFiniteGradientEnergy final : public NO::PotentialEnergy
 {
 public:
@@ -321,6 +343,38 @@ TEST(NewtonSolverGTest, StopsAfterFailedLineSearchRegardlessOfVerbosity)
     EXPECT_TRUE(reason == "line_search_failed" || reason == "tiny_step") << "verbose=" << verbose << " reason=" << reason;
     EXPECT_EQ(iterationsRun, 0) << "verbose=" << verbose;
     EXPECT_DOUBLE_EQ(x, 3.0) << "verbose=" << verbose;
+  }
+}
+
+TEST(NewtonSolverGTest, LineSearchesNeverAcceptANaNEnergy)
+{
+  pgo::Logging::init();
+  // A NaN trial energy is not a decrease: the line search must back off into
+  // the finite region or fail, and never move x where the energy is NaN.
+  for (auto lsm : { NO::NewtonSolver::LSM_SIMPLE, NO::NewtonSolver::LSM_BACKTRACK, NO::NewtonSolver::LSM_GOLDEN,
+         NO::NewtonSolver::LSM_BRENTS }) {
+    const auto energy = std::make_shared<NaNBeyondEnergy>();
+    NO::NewtonSolver::SolverParam params;
+    params.lsm = lsm;
+    double x = 0.0;
+    NO::NewtonSolver solver(&x, params, energy, {});
+    double lastEnergy = energy->func(ES::VXd::Constant(1, x));
+    solver.setStepFunc([&](const ES::VXd &xi, int) {
+      const double e = energy->func(xi);
+      EXPECT_TRUE(std::isfinite(e)) << "lsm=" << lsm << " x=" << xi[0];
+      EXPECT_LE(e, lastEnergy) << "lsm=" << lsm;
+      lastEnergy = e;
+    });
+
+    testing::internal::CaptureStdout();
+    const int status = solver.solve(&x, 20, 1e-8, 0);
+    testing::internal::GetCapturedStdout();
+
+    EXPECT_NE(status, NO::NewtonSolver::SOLVE_NUMERICAL_FAILURE) << "lsm=" << lsm << " stop=" << solver.getLastStopReason();
+    EXPECT_LE(x, 4.0) << "lsm=" << lsm;
+    EXPECT_GE(x, 0.0) << "lsm=" << lsm;
+    if (lsm == NO::NewtonSolver::LSM_SIMPLE || lsm == NO::NewtonSolver::LSM_BACKTRACK)
+      EXPECT_GT(x, 3.0) << "lsm=" << lsm;  // backing off reaches the finite region
   }
 }
 

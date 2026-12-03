@@ -396,8 +396,9 @@ int NewtonSolver::solve(double *x_, int numIter, double epsilon, int verbose)
       }
 
       // A failed line search leaves x at the last accepted iterate and ends
-      // the solve, independent of the verbosity level.
-      if (eng1 > eng) {
+      // the solve, independent of the verbosity level. A NaN trial energy
+      // (eng is finite here) is a failure, not a decrease.
+      if (!(eng1 <= eng)) {
         if (verbose >= 1)
           std::cout << "    Iter=" << iter << "; line search failed. Times: " << lineSearchFailedTimes << std::endl;
         stopReason = "line_search_failed";

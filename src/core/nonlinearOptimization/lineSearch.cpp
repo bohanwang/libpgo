@@ -441,11 +441,13 @@ Result LineSearch::backtracking(const double * x0, const double * p, double fx0,
   double fa = f1D(alpha);
   double minf = fa, mina = initialAlpha;
   int iter = 0;
-  for(; (fa > fx0 + alpha * cgp) && iter < maxIter; iter++)
+  // A NaN value fails the sufficient-decrease test, so keep backtracking,
+  // and any number replaces a NaN minimum.
+  for(; !(fa <= fx0 + alpha * cgp) && iter < maxIter; iter++)
   {
     alpha *= rho;
     fa = f1D(alpha);
-    if (fa < minf)
+    if (fa < minf || (std::isnan(minf) && !std::isnan(fa)))
     {
       minf = fa;
       mina = alpha;
