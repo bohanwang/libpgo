@@ -40,3 +40,8 @@ add_executable(tetMeshOccupation_gtest tetMeshOccupation_gtest.cpp)
 target_link_libraries(tetMeshOccupation_gtest PRIVATE GTest::gtest_main solidDeformationModel mesh)
 set_property(TARGET tetMeshOccupation_gtest PROPERTY FOLDER "tests/gtest")
 gtest_discover_tests(tetMeshOccupation_gtest)
+
+add_executable(deformationModelManager_gtest deformationModelManager_gtest.cpp)
+target_link_libraries(deformationModelManager_gtest PRIVATE GTest::gtest_main solidDeformationModel)
+set_property(TARGET deformationModelManager_gtest PROPERTY FOLDER "tests/gtest")
+gtest_discover_tests(deformationModelManager_gtest)

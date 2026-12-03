@@ -45,6 +45,8 @@ copyright to USC, MIT, NUS
 #include <tbb/parallel_for.h>
 #include <tbb/enumerable_thread_specific.h>
 
+#include <algorithm>
+#include <cmath>
 #include <memory>
 
 namespace ES = pgo::EigenSupport;
@@ -177,114 +179,156 @@ DeformationModelManagerImpl::~DeformationModelManagerImpl()
       delete ptr;
 }
 
+namespace
+{
+// The fiber frame of the direction X: its rows are X, Y and Z = X x Y, where
+// Y is the unit vector in the plane of X and hintY perpendicular to X. hintY
+// must not be parallel to X.
+ES::M3d fiberFrame(const ES::V3d &X, const ES::V3d &hintY)
+{
+  ES::V3d Z = X.cross(hintY);
+  Z.normalize();
+
+  ES::V3d Y = Z.cross(X);
+  Y.normalize();
+
+  ES::M3d R;
+  R.row(0) = X;
+  R.row(1) = Y;
+  R.row(2) = Z;
+  return R;
+}
+
+bool isParallel(const ES::V3d &X, const ES::V3d &hintY)
+{
+  return std::abs(X.dot(hintY)) > 1 - 1e-6;
+}
+
+void setIdentityFrames(ES::M3Xd &axes, int n)
+{
+  axes.resize(3, n * 3);
+  for (int i = 0; i < n; i++)
+    axes.block<3, 3>(0, i * 3).setIdentity();
+}
+}  // namespace
+
+// Fiber frames of the elements and vertices. Without fiber directions the
+// frames are the world axes, matching the default fiber direction (1, 0, 0).
 void DeformationModelManagerImpl::computeFiberAxes()
 {
+  setIdentityFrames(fiberAxesRest, nele);
+  setIdentityFrames(vertexFiberAxesRest, nvtx);
+  fiberAxes = fiberAxesRest;
+  vertexFiberAxes = vertexFiberAxesRest;
+
+  if (fiberDirections.size() == 0 && vertexFiberDirections.size() == 0)
+    return;
+
   SPDLOG_LOGGER_INFO(pgo::Logging::lgr(), "Computing the fiber alignment transformation...");
 
   std::vector<std::vector<int>> vertexNearbyElements(nvtx);
-  std::vector<std::vector<int>> elementNearbyElements(nele);
-
   for (int i = 0; i < nele; i++) {
     for (int j = 0; j < simulationMesh->getNumElementVertices(); j++) {
       vertexNearbyElements[simulationMesh->getVertexIndex(i, j)].push_back(i);
     }
   }
 
-  for (int i = 0; i < nele; i++) {
-    for (int j = 0; j < simulationMesh->getNumElementVertices(); j++) {
-      const auto &eles = vertexNearbyElements[simulationMesh->getVertexIndex(i, j)];
-      elementNearbyElements[i].insert(elementNearbyElements[i].end(), eles.begin(), eles.end());
-    }
+  const ES::V3d guideVector(0, 0, 1);
+  // The hint for fibers parallel to the guide vector.
+  const ES::V3d secondaryGuideVector(0, 1, 0);
 
-    // sort and remove duplications
-    std::sort(elementNearbyElements[i].begin(), elementNearbyElements[i].end());
-    auto itt = std::unique(elementNearbyElements[i].begin(), elementNearbyElements[i].end());
-    elementNearbyElements[i].erase(itt, elementNearbyElements[i].end());
-
-    // remove itself
-    itt = std::lower_bound(elementNearbyElements[i].begin(), elementNearbyElements[i].end(), i);
-    PGO_ALOG(itt != elementNearbyElements[i].end() && *itt == i);
-    elementNearbyElements[i].erase(itt);
-  }
-
-  fiberAxesRest.resize(3, nele * 3);
-
-  ES::V3d guideVector(0, 0, 1);
-  std::vector<int> axisComputed(nele, 0);
-  while (1) {
-    int allComputed = 1;
-    for (int f : axisComputed)
-      allComputed &= f;
-
-    if (allComputed)
-      break;
-
-    for (int ele = 0; ele < nele; ele++) {
-      if (axisComputed[ele] == 1)
-        continue;
-
-      ES::V3d hintY = guideVector;
-      ES::V3d X = fiberDirections.segment<3>(ele * 3);
-      X.normalize();
-
-      // if it is the degenerated case
-      if (std::abs(X.dot(hintY)) > 1 - 1e-6) {
-        // we first search nearby elements
-        bool nearbyFound = false;
-        for (int elej : elementNearbyElements[ele]) {
-          if (axisComputed[elej] == 0) {
-            continue;
-          }
-
-          // fetch the computed direction
-          ES::M3d R = fiberAxesRest.block<3, 3>(0, elej * 3);
-          hintY = R.row(1);
-          nearbyFound = true;
-          break;
-        }
-
-        if (nearbyFound == false) {
-          continue;
-        }
+  if (fiberDirections.size()) {
+    std::vector<std::vector<int>> elementNearbyElements(nele);
+    for (int i = 0; i < nele; i++) {
+      for (int j = 0; j < simulationMesh->getNumElementVertices(); j++) {
+        const auto &eles = vertexNearbyElements[simulationMesh->getVertexIndex(i, j)];
+        elementNearbyElements[i].insert(elementNearbyElements[i].end(), eles.begin(), eles.end());
       }
 
-      ES::V3d Z = X.cross(hintY);
-      Z.normalize();
+      // sort and remove duplications
+      std::sort(elementNearbyElements[i].begin(), elementNearbyElements[i].end());
+      auto itt = std::unique(elementNearbyElements[i].begin(), elementNearbyElements[i].end());
+      elementNearbyElements[i].erase(itt, elementNearbyElements[i].end());
 
-      ES::V3d Y = Z.cross(X);
-      Y.normalize();
-
-      ES::M3d R;
-      R.row(0) = X;
-      R.row(1) = Y;
-      R.row(2) = Z;
-
-      fiberAxesRest.block<3, 3>(0, ele * 3) = R;
-      axisComputed[ele] = 1;
+      // remove itself
+      itt = std::lower_bound(elementNearbyElements[i].begin(), elementNearbyElements[i].end(), i);
+      PGO_ALOG(itt != elementNearbyElements[i].end() && *itt == i);
+      elementNearbyElements[i].erase(itt);
     }
 
-    int numAxes = std::count_if(axisComputed.begin(), axisComputed.end(), [](int val) { return val == 1; });
-    SPDLOG_LOGGER_INFO(pgo::Logging::lgr(), "# axes computed:{}", numAxes);
+    std::vector<int> axisComputed(nele, 0);
+    int numAxes = 0;
+    while (numAxes < nele) {
+      const int numAxesBefore = numAxes;
+      for (int ele = 0; ele < nele; ele++) {
+        if (axisComputed[ele] == 1)
+          continue;
+
+        ES::V3d hintY = guideVector;
+        ES::V3d X = fiberDirections.segment<3>(ele * 3);
+        X.normalize();
+
+        // if it is the degenerated case
+        if (isParallel(X, hintY)) {
+          // we first search nearby elements
+          bool nearbyFound = false;
+          for (int elej : elementNearbyElements[ele]) {
+            if (axisComputed[elej] == 0) {
+              continue;
+            }
+
+            // fetch the computed direction
+            ES::M3d R = fiberAxesRest.block<3, 3>(0, elej * 3);
+            hintY = R.row(1);
+            nearbyFound = true;
+            break;
+          }
+
+          if (nearbyFound == false) {
+            continue;
+          }
+        }
+
+        fiberAxesRest.block<3, 3>(0, ele * 3) = fiberFrame(X, hintY);
+        axisComputed[ele] = 1;
+        numAxes++;
+      }
+
+      // Every remaining element is parallel to the guide vector and has no
+      // computed neighbor (e.g., all fibers point along it). Seed the first
+      // one with the secondary guide; the next pass propagates from it.
+      if (numAxes == numAxesBefore) {
+        const int ele = (int)(std::find(axisComputed.begin(), axisComputed.end(), 0) - axisComputed.begin());
+        ES::V3d X = fiberDirections.segment<3>(ele * 3);
+        X.normalize();
+        fiberAxesRest.block<3, 3>(0, ele * 3) = fiberFrame(X, secondaryGuideVector);
+        axisComputed[ele] = 1;
+        numAxes++;
+      }
+
+      SPDLOG_LOGGER_INFO(pgo::Logging::lgr(), "# axes computed:{}", numAxes);
+    }
   }
 
-  vertexFiberAxesRest.resize(3, nvtx * 3);
-  for (int vi = 0; vi < nvtx; vi++) {
-    ES::V3d hintY = fiberAxesRest.col(vertexNearbyElements[vi][0] * 3 + 1);
-    ES::V3d X = vertexFiberDirections.segment<3>(vi * 3);
-    X.normalize();
+  if (vertexFiberDirections.size()) {
+    for (int vi = 0; vi < nvtx; vi++) {
+      ES::V3d X = vertexFiberDirections.segment<3>(vi * 3);
+      X.normalize();
 
-    ES::V3d Z = X.cross(hintY);
-    Z.normalize();
+      // The Y axis of an adjacent element, so that a vertex whose fiber is
+      // its element's gets the element's frame.
+      ES::V3d hintY = guideVector;
+      if (vertexNearbyElements[vi].size()) {
+        hintY = fiberAxesRest.block<3, 3>(0, vertexNearbyElements[vi][0] * 3).row(1);
+      }
 
-    ES::V3d Y = Z.cross(X);
-    Y.normalize();
+      if (isParallel(X, hintY))
+        hintY = guideVector;
+      if (isParallel(X, hintY))
+        hintY = secondaryGuideVector;
 
-    ES::M3d R;
-    R.row(0) = X;
-    R.row(1) = Y;
-    R.row(2) = Z;
-
-    vertexFiberAxesRest.block<3, 3>(0, vi * 3) = R;
+      vertexFiberAxesRest.block<3, 3>(0, vi * 3) = fiberFrame(X, hintY);
+    }
   }
 
   fiberAxes = fiberAxesRest;
@@ -341,9 +385,7 @@ void DeformationModelManager::init(DeformationModelPlasticMaterial plasticModelT
 {
   SPDLOG_LOGGER_INFO(pgo::Logging::lgr(), "Computing the type of each element...");
 
-  if (data->fiberDirections.size() || data->vertexFiberDirections.size()) {
-    data->computeFiberAxes();
-  }
+  data->computeFiberAxes();
 
   auto it = numPlasticDOFs.find(plasticModelType);
   PGO_ALOG(it != numPlasticDOFs.end());
@@ -746,12 +788,14 @@ void DeformationModelManager::updateMeshRigidTransformation(const double R[9])
     },
     tbb::static_partitioner());
 
-  tbb::parallel_for(
-    0, data->nele, [this](int ele) {
-      if (data->plasticVol3DOF[ele])
-        data->plasticVol3DOF[ele]->setR(data->fiberAxes.data() + ele * 9);
-    },
-    tbb::static_partitioner());
+  if (data->plasticVol3DOF.size()) {
+    tbb::parallel_for(
+      0, data->nele, [this](int ele) {
+        if (data->plasticVol3DOF[ele])
+          data->plasticVol3DOF[ele]->setR(data->fiberAxes.data() + ele * 9);
+      },
+      tbb::static_partitioner());
+  }
 }
 
 void DeformationModelManager::getVertexAlignedMatrix(int id, double R[9]) const
@@ -761,7 +805,10 @@ void DeformationModelManager::getVertexAlignedMatrix(int id, double R[9]) const
 
 void DeformationModelManager::getElementAlignedMatrix(int id, double R[9]) const
 {
-  if (data->plasticVol6DOF[id] || data->plasticVolConstant[id]) {
+  // init() allocates only the plastic-model array of the chosen type.
+  const bool worldAligned = (data->plasticVol6DOF.size() && data->plasticVol6DOF[id]) ||
+    (data->plasticVolConstant.size() && data->plasticVolConstant[id]);
+  if (worldAligned) {
     (Eigen::Map<ES::M3d>(R)) = ES::M3d::Identity();
   }
   else {
@@ -774,7 +821,7 @@ void DeformationModelManager::setElementAlignedMatrix(int id, double R[9])
   data->fiberAxesRest.block<3, 3>(0, id * 3) = Eigen::Map<ES::M3d>(R);
   data->fiberAxes.block<3, 3>(0, id * 3) = data->fiberAxesRest.block<3, 3>(0, id * 3) * data->globalRotation.transpose();
 
-  if (data->plasticVol3DOF[id] == nullptr)
+  if (data->plasticVol3DOF.empty() || data->plasticVol3DOF[id] == nullptr)
     return;
 
   data->plasticVol3DOF[id]->setR(data->fiberAxes.data() + id * 9);
