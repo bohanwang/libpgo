@@ -68,6 +68,11 @@ target_link_libraries(barycentricCoordinates_gtest PRIVATE GTest::gtest_main int
 set_property(TARGET barycentricCoordinates_gtest PROPERTY FOLDER "tests/gtest")
 gtest_discover_tests(barycentricCoordinates_gtest)
 
+add_executable(greenCoordinates_gtest greenCoordinates_gtest.cpp)
+target_link_libraries(greenCoordinates_gtest PRIVATE GTest::gtest_main interpolationCoordinates mesh)
+set_property(TARGET greenCoordinates_gtest PROPERTY FOLDER "tests/gtest")
+gtest_discover_tests(greenCoordinates_gtest)
+
 if(TARGET Gmsh::Gmsh)
   add_executable(loadMshFile_gtest loadMshFile_gtest.cpp)
   target_link_libraries(loadMshFile_gtest PRIVATE GTest::gtest_main volumetricMesh Gmsh::Gmsh)

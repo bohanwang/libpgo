@@ -144,13 +144,18 @@ void GreenCoordinates::deform(const double *verticesDisp, double *locationDisp) 
         Vec3d newVec[2] = { v[1] - v[0], v[2] - v[0] };
 
         Vec3d newNormal = newVec[0].cross(newVec[1]);
+        Vec3d oldNormal = oldVec[0].cross(oldVec[1]);
 
         if (newNormal.squaredNorm() > 0)
           newNormal.normalize();
+        if (oldNormal.squaredNorm() > 0)
+          oldNormal.normalize();
 
         double s = sqrt(newVec[0].squaredNorm() * oldVec[1].squaredNorm() - 2 * newVec[0].dot(newVec[1]) *oldVec[0].dot( oldVec[1]) + newVec[1].squaredNorm() * oldVec[0].squaredNorm()) / (sqrt(8) * triangleArea[j]);
 
-        newDisp += newNormal * s * nmlWeights[i * numTriangles + j];
+        // the deformed position is sum_j psi_j s_j n_j over the deformed cage, the rest
+        // position the same sum with the rest normals (s_j = 1); this is their difference
+        newDisp += (newNormal * s - oldNormal) * nmlWeights[i * numTriangles + j];
       }
       memcpy(locationDisp + 3 * i, &newDisp[0], sizeof(double) * 3);
     } }, tbb::static_partitioner());  // end for locations
