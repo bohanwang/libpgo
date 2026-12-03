@@ -16,6 +16,7 @@
 #include <fmt/format.h>
 
 #include <array>
+#include <cmath>
 #include <filesystem>
 #include <iostream>
 #include <memory>
@@ -151,6 +152,8 @@ int main(int argc, char *argv[])
     const ES::V3d extAcc = ES::Mp<ES::V3d>(jconfig.getValue<std::array<double, 3>>("g", 1).data());
     const ES::V3d initialVel = ES::Mp<ES::V3d>(jconfig.getValue<std::array<double, 3>>("init-vel", 1).data());
     const double timestep = jconfig.getDouble("timestep", 1);
+    if (!std::isfinite(timestep) || timestep <= 0)
+      throw std::invalid_argument("`timestep` must be finite and strictly positive.");
     const double scale = jconfig.getDouble("scale", 1);
     const double solverEps = jconfig.getDouble("solver-eps", 1);
     const int solverMaxIter = jconfig.getInt("solver-max-iter", 1);

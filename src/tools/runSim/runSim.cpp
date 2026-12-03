@@ -38,6 +38,7 @@
 #include <tbb/global_control.h>
 
 #include <array>
+#include <cmath>
 #include <filesystem>
 #include <memory>
 #include <stdexcept>
@@ -182,6 +183,8 @@ try {
 
   // timestep
   double timestep = jconfig.getDouble("timestep", 1);
+  if (!std::isfinite(timestep) || timestep <= 0)
+    throw std::invalid_argument("`timestep` must be finite and strictly positive.");
 
   // contact param
   double contactK = jconfig.getDouble("contact-stiffness", 1);

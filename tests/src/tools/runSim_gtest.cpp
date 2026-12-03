@@ -1001,6 +1001,46 @@ TEST(RunSimCliGTest, MissingConfigAndMalformedEntriesExitWithError)
   EXPECT_EQ(runSimWithConfig(binary, configPath, badMaterial), 1);
 }
 
+TEST(RunSimCliGTest, NonPositiveTimestepIsRejected)
+{
+  const fs::path binary = runSimBinaryPath();
+  if (binary.empty())
+    GTEST_SKIP() << "PGO_TEST_RUN_SIM_BIN is not defined for this test target.";
+  ASSERT_TRUE(fs::exists(binary));
+
+  ScopedTempDir tempDir;
+  const fs::path outputDir = tempDir.path() / "out";
+  // A zero timestep makes the inertia term 1/h^2 infinite; a negative one
+  // runs backwards.
+  for (double timestep : { 0.0, -1e-3 }) {
+    SCOPED_TRACE(timestep);
+    nlohmann::json config = makeRunSimBoxConfig(outputDir, 1, 0.0);
+    config["timestep"] = timestep;
+    EXPECT_EQ(runSimWithConfig(binary, tempDir.path() / "bad-timestep.json", config), 1);
+    EXPECT_FALSE(fs::exists(outputDir / "deform0000.u"));
+  }
+}
+
+TEST(RunShellSimCliGTest, NonPositiveTimestepIsRejected)
+{
+  const fs::path binary = runShellSimBinaryPath();
+  ASSERT_FALSE(binary.empty());
+  ASSERT_TRUE(fs::exists(binary));
+
+  ScopedTempDir tempDir;
+  const fs::path configPath = tempDir.path() / "shell-bad-timestep.json";
+  const fs::path outputDir = tempDir.path() / "shell-output";
+  for (double timestep : { 0.0, -1e-3 }) {
+    SCOPED_TRACE(timestep);
+    nlohmann::json config = nlohmann::json::parse(
+      makeShellSimConfig(shellExampleDir() / "shell.obj", shellExampleDir() / "shell-fixed.txt", outputDir, 1, 1));
+    config["timestep"] = timestep;
+    writeTextFile(configPath, config.dump(2));
+    EXPECT_EQ(exitCodeOf(runCommand(shellExecutable(binary) + " " + quotePath(configPath))), 1);
+    EXPECT_FALSE(fs::exists(outputDir / "deform0000.u"));
+  }
+}
+
 TEST(RunSimCliGTest, ExternalObjectsWithZeroContactStiffnessDoNotCrash)
 {
   const fs::path binary = runSimBinaryPath();

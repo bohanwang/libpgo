@@ -16,7 +16,10 @@ FetchContent_MakeAvailable(googletest)
 add_executable(pgo_c_gtest pgo_c_gtest.cpp)
 target_include_directories(pgo_c_gtest PRIVATE ${CMAKE_SOURCE_DIR}/src/c)
 target_link_libraries(pgo_c_gtest PRIVATE GTest::gtest_main pgo_c)
-target_compile_definitions(pgo_c_gtest PRIVATE LIBPGO_TEST_TORUS_VEG="${CMAKE_SOURCE_DIR}/examples/torus.veg")
+target_compile_definitions(pgo_c_gtest PRIVATE
+  LIBPGO_TEST_TORUS_VEG="${CMAKE_SOURCE_DIR}/examples/torus.veg"
+  LIBPGO_TEST_TET_BOX_VEG="${CMAKE_SOURCE_DIR}/examples/box/box.veg"
+  LIBPGO_TEST_TET_BOX_OBJ="${CMAKE_SOURCE_DIR}/examples/box/box.obj")
 set_property(TARGET pgo_c_gtest PROPERTY FOLDER "tests/gtest")
 if(WIN32)
   # pgo_c.dll is written to a different directory than the test executable.

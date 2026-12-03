@@ -4,12 +4,71 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <string>
 #include <vector>
 
 namespace
 {
+namespace fs = std::filesystem;
+
 constexpr const char *kTorusVegPath = LIBPGO_TEST_TORUS_VEG;
+constexpr const char *kTetBoxVegPath = LIBPGO_TEST_TET_BOX_VEG;
+constexpr const char *kTetBoxObjPath = LIBPGO_TEST_TET_BOX_OBJ;
+
+class ScopedTempDir
+{
+public:
+  ScopedTempDir()
+  {
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    path_ = fs::temp_directory_path() / ("libpgo-pgo-c-gtest-" + std::to_string(stamp) + "-" + std::to_string(std::rand()));
+    fs::create_directories(path_);
+  }
+  ~ScopedTempDir()
+  {
+    std::error_code ec;
+    fs::remove_all(path_, ec);
+  }
+  const fs::path &path() const { return path_; }
+
+private:
+  fs::path path_;
+};
+
+// A dynamic simulation of the tet box example without contact.
+fs::path writeBoxSimConfig(const fs::path &dir, const std::string &timestep, int numTimesteps)
+{
+  const fs::path configPath = dir / ("box-" + std::to_string(numTimesteps) + "-" + timestep + ".json");
+  std::ofstream out(configPath);
+  out << "{\n"
+      << "  \"tet-mesh\": \"" << fs::path(kTetBoxVegPath).generic_string() << "\",\n"
+      << "  \"surface-mesh\": \"" << fs::path(kTetBoxObjPath).generic_string() << "\",\n"
+      << "  \"fixed-vertices\": [],\n"
+      << "  \"g\": [0, -9.81, 0],\n"
+      << "  \"init-vel\": [0, 0, 0],\n"
+      << "  \"init-disp\": [0, 0, 0],\n"
+      << "  \"scale\": 1.0,\n"
+      << "  \"timestep\": " << timestep << ",\n"
+      << "  \"num-timestep\": " << numTimesteps << ",\n"
+      << "  \"damping-params\": [0, 0],\n"
+      << "  \"sim-type\": \"dynamic\",\n"
+      << "  \"contact-stiffness\": 0,\n"
+      << "  \"contact-sample\": 1,\n"
+      << "  \"contact-friction-coeff\": 0,\n"
+      << "  \"contact-vel-eps\": 1e-5,\n"
+      << "  \"solver-eps\": 1e-4,\n"
+      << "  \"solver-max-iter\": 5,\n"
+      << "  \"elastic-material\": \"stable-neo\",\n"
+      << "  \"dump-interval\": 1,\n"
+      << "  \"output\": \"" << (dir / "out").generic_string() << "\"\n"
+      << "}\n";
+  return configPath;
 }
+}  // namespace
 
 TEST(PgoCTest, LoadsTetMeshFromExampleFile)
 {
@@ -169,4 +228,19 @@ TEST(PgoCTest, TetMeshBarycentricWeightsUseTheContainingTetForNegativelyOriented
   EXPECT_EQ(outside, 0) << "interior queries interpolated from a tet that does not contain them, out of " << numQueries;
 
   pgo_destroy_tetmeshgeo(tetmesh);
+}
+
+TEST(PgoCTest, RunSimFromConfigRejectsANonPositiveTimestep)
+{
+  pgo_init();
+  ScopedTempDir tempDir;
+
+  // A zero timestep makes the inertia term 1/h^2 infinite; a negative one
+  // runs backwards.
+  EXPECT_EQ(pgo_run_sim_from_config(writeBoxSimConfig(tempDir.path(), "0", 1).string().c_str()), 1);
+  EXPECT_EQ(pgo_run_sim_from_config(writeBoxSimConfig(tempDir.path(), "-0.001", 1).string().c_str()), 1);
+  EXPECT_FALSE(fs::exists(tempDir.path() / "out" / "ret0000.obj"));
+
+  EXPECT_EQ(pgo_run_sim_from_config(writeBoxSimConfig(tempDir.path(), "0.001", 1).string().c_str()), 0);
+  EXPECT_TRUE(fs::exists(tempDir.path() / "out" / "ret0000.obj"));
 }

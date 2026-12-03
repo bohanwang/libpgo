@@ -46,6 +46,7 @@
 #include <fmt/format.h>
 
 #include <array>
+#include <cmath>
 #include <filesystem>
 #include <stdexcept>
 #include <string>
@@ -632,6 +633,8 @@ try {
 
   // timestep
   double timestep = jconfig.getDouble("timestep", 1);
+  if (!std::isfinite(timestep) || timestep <= 0)
+    throw std::invalid_argument("`timestep` must be finite and strictly positive.");
 
   // contact param
   double contactK = jconfig.getDouble("contact-stiffness", 1);

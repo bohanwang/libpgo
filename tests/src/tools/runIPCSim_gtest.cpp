@@ -1245,6 +1245,26 @@ TEST(RunIPCSimCliGTest, EarlyConfigErrorsExitCleanly)
   EXPECT_EQ(exitCodeOf(runCommand(shellExecutable(binary) + " " + quotePath(zeroDumpInterval))), 1);
 }
 
+TEST(RunIPCSimCliGTest, NonPositiveTimestepIsRejected)
+{
+  const fs::path binary = runIPCSimBinaryPath();
+  ASSERT_FALSE(binary.empty());
+  ASSERT_TRUE(fs::exists(binary));
+  ScopedTempDir tempDir;
+  const fs::path outputDir = tempDir.path() / "shell-output";
+  const fs::path configPath = tempDir.path() / "shell-bad-timestep.json";
+
+  // A zero timestep makes the inertia term 1/h^2 infinite; a negative one
+  // runs backwards.
+  for (const char *timestep : { "0", "-0.001" }) {
+    SCOPED_TRACE(timestep);
+    writeTextFile(configPath, replaceTextOnce(makeShellIPCConfig(tempDir.path(), 1), "\"timestep\": 0.001",
+                                std::string("\"timestep\": ") + timestep));
+    EXPECT_EQ(exitCodeOf(runCommand(shellExecutable(binary) + " " + quotePath(configPath))), 1);
+    EXPECT_FALSE(fs::exists(outputDir / "deform0000.u"));
+  }
+}
+
 TEST(RunIPCSimCliGTest, InvalidDynamicRestartStatesAreRejected)
 {
   const fs::path binary = runIPCSimBinaryPath();

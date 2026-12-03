@@ -106,6 +106,8 @@ try {
 
   // timestep
   double timestep = jconfig.getDouble("timestep", 1);
+  if (!std::isfinite(timestep) || timestep <= 0)
+    throw std::invalid_argument("`timestep` must be finite and strictly positive.");
   double scale = jconfig.getDouble("scale", 1);
   if (!std::isfinite(scale) || scale <= 0)
     throw std::invalid_argument("`scale` must be finite and strictly positive.");
