@@ -155,7 +155,8 @@ void pypgo_init(py::module &m)
   });
 
   m.def("save_tetmesh_to_file", [](const TetMesh &tetmesh, const std::string &tetmeshFilename) {
-    pgo_save_tetmesh_to_file(requireHandle(tetmesh.handle, "TetMesh"), const_cast<char *>(tetmeshFilename.c_str()));
+    if (pgo_save_tetmesh_to_file(requireHandle(tetmesh.handle, "TetMesh"), tetmeshFilename.c_str()) != 0)
+      throw std::runtime_error("Failed to save the tet mesh to " + tetmeshFilename);
   });
 
   m.def("get_tetmesh_vertex_positions", [](const TetMesh &tetmesh) -> py::array_t<float> {
@@ -394,7 +395,8 @@ void pypgo_init(py::module &m)
     auto ret = py::array_t<int>(pgo_trimeshgeo_get_num_triangles(handle));
     py::buffer_info binfo = ret.request();
 
-    pgo_mesh_segmentation(handle, nSegs, (int *)binfo.ptr);
+    if (pgo_mesh_segmentation(handle, nSegs, (int *)binfo.ptr) != 0)
+      throw std::runtime_error("Mesh segmentation is not implemented");
 
     return ret;
   });

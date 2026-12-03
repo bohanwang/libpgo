@@ -123,8 +123,6 @@ void pgo_tetmeshgeo_get_tets(pgoTetMeshGeoStructHandle m, int *tets)
     tets[ti * 4 + 2] = tetmesh->tet(ti)[2];
     tets[ti * 4 + 3] = tetmesh->tet(ti)[3];
   }
-
-  std::cout << tets[0] << ',' << tets[1] << ',' << tets[2] << ',' << tets[3] << std::endl;
 }
 
 void pgo_destroy_tetmeshgeo(pgoTetMeshGeoStructHandle m)
@@ -161,10 +159,17 @@ void pgo_destroy_tetmesh(pgoTetMeshStructHandle m)
   delete mesh;
 }
 
-void pgo_save_tetmesh_to_file(pgoTetMeshStructHandle tetMeshHandle, const char *filename)
-{
+int pgo_save_tetmesh_to_file(pgoTetMeshStructHandle tetMeshHandle, const char *filename)
+try {
+  if (tetMeshHandle == nullptr || filename == nullptr)
+    return 1;
+
   pgo::VolumetricMeshes::TetMesh *mesh = reinterpret_cast<pgo::VolumetricMeshes::TetMesh *>(tetMeshHandle);
-  mesh->save(filename);
+  return mesh->save(filename) == 0 ? 0 : 1;
+}
+catch (...) {
+  // Exceptions must not cross the C API boundary.
+  return 1;
 }
 
 int pgo_tetmesh_get_num_vertices(pgoTetMeshStructHandle m)
@@ -541,16 +546,14 @@ void pgo_destroy_trimeshgeo(pgoTriMeshGeoStructHandle trimesh)
   delete mesh;
 }
 
-void pgo_mesh_segmentation(pgoTriMeshGeoStructHandle trimesh, int numSegs, int *classIDs)
+int pgo_mesh_segmentation(pgoTriMeshGeoStructHandle trimesh, int numSegs, int *classIDs)
 {
-#if defined(PGO_HAS_CGAL)
-  pgo::Mesh::TriMeshGeo *mesh = reinterpret_cast<pgo::Mesh::TriMeshGeo *>(trimesh);
-  std::vector<int> cids;
-// pgo::CGALInterface::segmentMesh(*mesh, numSegs, cids);
-// memcpy(classIDs, cids.data(), cids.size() * sizeof(int));
-#else
-  std::cout << "No CGAL. Unsupported." << std::endl;
-#endif
+  // Not implemented (also not with CGAL); classIDs is left untouched.
+  (void)trimesh;
+  (void)numSegs;
+  (void)classIDs;
+  SPDLOG_LOGGER_ERROR(pgo::Logging::lgr(), "pgo_mesh_segmentation is not implemented.");
+  return 1;
 }
 
 pgoTriMeshGeoStructHandle pgo_mesh_isotropic_remeshing(pgoTriMeshGeoStructHandle trimesh, double targetEdgeLength, int nIter, double angleThreshold)

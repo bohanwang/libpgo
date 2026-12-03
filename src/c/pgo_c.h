@@ -34,7 +34,8 @@ LIBPGO_C_EXPORT void pgo_destroy_tetmeshgeo(pgoTetMeshGeoStructHandle tetmesh);
 LIBPGO_C_EXPORT pgoTetMeshStructHandle pgo_create_tetmesh_from_file(const char *filename);
 LIBPGO_C_EXPORT pgoTetMeshStructHandle pgo_create_tetmesh(int nv, double *vertices, int ntet, int *tets, double E, double nu, double density);
 LIBPGO_C_EXPORT void pgo_destroy_tetmesh(pgoTetMeshStructHandle m);
-LIBPGO_C_EXPORT void pgo_save_tetmesh_to_file(pgoTetMeshStructHandle tetMeshHandle, const char *filename);
+// returns 0 on success, non-zero if the file could not be written
+LIBPGO_C_EXPORT int pgo_save_tetmesh_to_file(pgoTetMeshStructHandle tetMeshHandle, const char *filename);
 LIBPGO_C_EXPORT int pgo_tetmesh_get_num_vertices(pgoTetMeshStructHandle m);
 LIBPGO_C_EXPORT pgoTetMeshStructHandle pgo_tetmesh_update_vertices(pgoTetMeshStructHandle m, double *vertices);
 LIBPGO_C_EXPORT int pgo_tetmesh_get_num_tets(pgoTetMeshStructHandle m);
@@ -70,7 +71,8 @@ LIBPGO_C_EXPORT void pgo_trimeshgeo_get_vertices(pgoTriMeshGeoStructHandle trime
 LIBPGO_C_EXPORT void pgo_trimeshgeo_get_triangles(pgoTriMeshGeoStructHandle trimesh, int *tris);
 LIBPGO_C_EXPORT void pgo_destroy_trimeshgeo(pgoTriMeshGeoStructHandle trimesh);
 
-LIBPGO_C_EXPORT void pgo_mesh_segmentation(pgoTriMeshGeoStructHandle trimesh, int numSegs, int *classIDs);
+// not implemented: always returns non-zero and leaves classIDs untouched
+LIBPGO_C_EXPORT int pgo_mesh_segmentation(pgoTriMeshGeoStructHandle trimesh, int numSegs, int *classIDs);
 LIBPGO_C_EXPORT pgoTriMeshGeoStructHandle pgo_mesh_isotropic_remeshing(pgoTriMeshGeoStructHandle trimesh, double targetEdgeLength, int nIter, double angleThreshold);
 
 LIBPGO_C_EXPORT void pgo_trimesh_closest_distances(pgoTriMeshGeoStructHandle trimesh, int n, double *queryPos, double *queryDistance, int *queryTri);

@@ -340,3 +340,66 @@ TEST(PgoCTest, RunSimFromConfigRejectsANonPositiveTimestep)
   EXPECT_EQ(pgo_run_sim_from_config(writeBoxSimConfig(tempDir.path(), "0.001", 1).string().c_str()), 0);
   EXPECT_TRUE(fs::exists(tempDir.path() / "out" / "ret0000.obj"));
 }
+
+TEST(PgoCTest, TetMeshGeoWithoutTetsCopiesNoTets)
+{
+  pgo_init();
+
+  double vertices[] = { 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+  auto tetmesh = pgo_create_tetmeshgeo(4, vertices, 0, nullptr);
+  ASSERT_NE(tetmesh, nullptr);
+  ASSERT_EQ(pgo_tetmeshgeo_get_num_tets(tetmesh), 0);
+
+  // a zero-length output buffer: the call must not touch it (it used to
+  // print tets[0..3] after the copy loop)
+  std::vector<int> tets;
+  pgo_tetmeshgeo_get_tets(tetmesh, tets.data());
+
+  pgo_destroy_tetmeshgeo(tetmesh);
+}
+
+TEST(PgoCTest, SaveTetMeshReportsWhetherTheFileWasWritten)
+{
+  pgo_init();
+
+  double vertices[] = { 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+  int tets[] = { 0, 1, 2, 3 };
+  auto tetmesh = pgo_create_tetmesh(4, vertices, 1, tets, 1e6, 0.4, 1000);
+  ASSERT_NE(tetmesh, nullptr);
+
+  ScopedTempDir tempDir;
+  for (const char *name : { "saved.veg", "saved.vegb" }) {
+    SCOPED_TRACE(name);
+    const fs::path path = tempDir.path() / name;
+    EXPECT_EQ(pgo_save_tetmesh_to_file(tetmesh, path.string().c_str()), 0);
+    auto loaded = pgo_create_tetmesh_from_file(path.string().c_str());
+    ASSERT_NE(loaded, nullptr);
+    EXPECT_EQ(pgo_tetmesh_get_num_tets(loaded), 1);
+    pgo_destroy_tetmesh(loaded);
+  }
+
+  const fs::path unwritable = tempDir.path() / "no-such-directory" / "saved.veg";
+  EXPECT_NE(pgo_save_tetmesh_to_file(tetmesh, unwritable.string().c_str()), 0);
+  EXPECT_FALSE(fs::exists(unwritable));
+
+  pgo_destroy_tetmesh(tetmesh);
+}
+
+TEST(PgoCTest, MeshSegmentationReportsThatItIsUnavailable)
+{
+  pgo_init();
+
+  // the boundary of a tetrahedron
+  double vertices[] = { 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+  int triangles[] = { 0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3 };
+  auto trimesh = pgo_create_trimeshgeo(4, vertices, 4, triangles);
+  ASSERT_NE(trimesh, nullptr);
+
+  // the segmentation is not implemented; it used to return without writing
+  // the class IDs, leaving the caller with whatever the buffer held
+  std::vector<int> classIDs(4, -7);
+  EXPECT_NE(pgo_mesh_segmentation(trimesh, 2, classIDs.data()), 0);
+  EXPECT_EQ(classIDs, std::vector<int>(4, -7));
+
+  pgo_destroy_trimeshgeo(trimesh);
+}

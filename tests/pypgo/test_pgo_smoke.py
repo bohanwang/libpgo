@@ -397,3 +397,34 @@ def test_smooth_rs_energy_does_not_depend_on_its_tetmesh_after_creation():
     finally:
         pypgo.destroy_smooth_rs_energy(energy)
         pypgo.destroy_tetmeshgeo(tetmesh)
+
+
+def test_tetmeshgeo_without_tets_returns_no_tets():
+    # the C API used to print tets[0..3], reading past an empty buffer
+    tetmesh = pypgo.create_tetmeshgeo(TET_VERTICES.ravel(), np.zeros(0, dtype=np.int32))
+    try:
+        assert pypgo.tetmeshgeo_get_num_tets(tetmesh) == 0
+        assert pypgo.tetmeshgeo_get_tets(tetmesh).size == 0
+    finally:
+        pypgo.destroy_tetmeshgeo(tetmesh)
+
+
+def test_save_tetmesh_to_file_raises_when_the_file_cannot_be_written(tmp_path: Path):
+    tetmesh = _create_unit_tetmesh()
+    try:
+        unwritable = tmp_path / "no-such-directory" / "unit-tet.veg"
+        with pytest.raises(RuntimeError, match="no-such-directory"):
+            pypgo.save_tetmesh_to_file(tetmesh, str(unwritable))
+        assert not unwritable.exists()
+    finally:
+        pypgo.destroy_tetmesh(tetmesh)
+
+
+def test_mesh_segmentation_raises_instead_of_returning_uninitialized_ids():
+    triangles = np.array([0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3], dtype=np.int32)
+    trimesh = pypgo.create_trimeshgeo(TET_VERTICES.ravel(), triangles)
+    try:
+        with pytest.raises(RuntimeError, match="not implemented"):
+            pypgo.mesh_segmentation(trimesh, 2)
+    finally:
+        pypgo.destroy_trimeshgeo(trimesh)
