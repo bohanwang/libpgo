@@ -182,3 +182,48 @@ TEST(ShellMeshSeamGTest, RepeatedTriangleVertexIsRejected)
   SDM::SimulationMeshENuhMaterial material(1000.0, 0.3, 0.02);
   EXPECT_THROW(delete SDM::loadShellMesh(surface, &material), std::invalid_argument);
 }
+
+// The per-face overload takes one material index per face into the material
+// array; the array holds as many materials as the indices reference, which
+// need not be the number of faces.
+TEST(ShellMeshMaterialGTest, PerFaceMaterialArrayIsSizedByTheIndicesNotTheFaces)
+{
+  const std::array<double, 15> rest = { 0, 0, 0, 1.7, 0, 0, 1.4, 1.1, 0, -0.2, 0.9, 0, 0.4, 0.45, 0 };
+  const int faces[] = { 0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4 };
+  SDM::SimulationMeshENuhMaterial soft(1000.0, 0.3, 0.02), hard(2000.0, 0.3, 0.02), stiff(3000.0, 0.3, 0.02);
+  auto youngsModulus = [](const SDM::SimulationMesh &mesh, int element) {
+    const auto *material = dynamic_cast<const SDM::SimulationMeshENuhMaterial *>(mesh.getElementMaterial(element, 0));
+    return material ? material->getE() : -1.0;
+  };
+
+  // four faces, two materials: only materials[0] and [1] may be read (the
+  // null entries stand for memory past the caller's array)
+  {
+    pgo::Mesh::TriMeshGeo surface(5, rest.data(), 4, faces);
+    const SDM::SimulationMeshMaterial *materials[] = { &soft, &hard, nullptr, nullptr };
+    const int faceMaterials[] = { 0, 1, 1, 0 };
+    std::unique_ptr<SDM::SimulationMesh> mesh(SDM::loadShellMesh(surface, faceMaterials, materials));
+    ASSERT_EQ(mesh->getNumElements(), 4);
+    for (int e = 0; e < 4; ++e)
+      EXPECT_DOUBLE_EQ(youngsModulus(*mesh, e), faceMaterials[e] == 0 ? 1000.0 : 2000.0) << e;
+  }
+
+  // two faces using material 2: all three materials must be copied
+  {
+    pgo::Mesh::TriMeshGeo surface(5, rest.data(), 2, faces);
+    const SDM::SimulationMeshMaterial *materials[] = { &soft, &hard, &stiff };
+    const int faceMaterials[] = { 0, 2 };
+    std::unique_ptr<SDM::SimulationMesh> mesh(SDM::loadShellMesh(surface, faceMaterials, materials));
+    ASSERT_EQ(mesh->getNumElements(), 2);
+    EXPECT_DOUBLE_EQ(youngsModulus(*mesh, 0), 1000.0);
+    EXPECT_DOUBLE_EQ(youngsModulus(*mesh, 1), 3000.0);
+  }
+
+  // a negative index refers to no material
+  {
+    pgo::Mesh::TriMeshGeo surface(5, rest.data(), 2, faces);
+    const SDM::SimulationMeshMaterial *materials[] = { &soft };
+    const int faceMaterials[] = { 0, -1 };
+    EXPECT_THROW(delete SDM::loadShellMesh(surface, faceMaterials, materials), std::invalid_argument);
+  }
+}

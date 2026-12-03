@@ -267,6 +267,7 @@ SimulationMesh *loadTriMesh(const Mesh::TriMeshGeo &triMeshGeo, const Simulation
 SimulationMesh *loadTriMesh(const Mesh::TriMeshGeo &triMeshGeo, int numMaterials, const SimulationMeshMaterial *const *const mat, const int *materialIndices, int toTriangle);
 
 SimulationMesh *loadShellMesh(const Mesh::TriMeshGeo &triMeshGeo, const SimulationMeshMaterial *mat);
+// elementMaterialIndices: one index into mat per triangle; mat holds (largest index + 1) materials
 SimulationMesh *loadShellMesh(const Mesh::TriMeshGeo &triMeshGeo, const int *elementMaterialIndices, const SimulationMeshMaterial *const *mat);
 
 void computeTriangleUV(SimulationMesh *mesh, double scaleFactor);

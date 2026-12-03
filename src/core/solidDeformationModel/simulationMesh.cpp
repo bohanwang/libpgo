@@ -365,9 +365,17 @@ SimulationMesh *pgo::SolidDeformationModel::loadShellMesh(const Mesh::TriMeshGeo
   int numElements = (int)elementVertexIndices.size() / 6;
   std::vector<int> elementMaterialIndices(elementMaterialIndices_, elementMaterialIndices_ + numElements);
 
+  // mat holds the materials the faces refer to, however many faces there are
+  int numMaterials = 0;
+  for (int ei = 0; ei < numElements; ei++) {
+    if (elementMaterialIndices[ei] < 0)
+      throw std::invalid_argument("Shell face " + std::to_string(ei) + " has a negative material index.");
+    numMaterials = std::max(numMaterials, elementMaterialIndices[ei] + 1);
+  }
+
   SimulationMesh *mesh = new SimulationMesh(triMeshGeo.numVertices(), vertices.data(),
     numElements, 6, elementVertexIndices.data(),
-    elementMaterialIndices.data(), numElements, mat, SimulationMeshType::SHELL);
+    elementMaterialIndices.data(), numMaterials, mat, SimulationMeshType::SHELL);
 
   return mesh;
 }
