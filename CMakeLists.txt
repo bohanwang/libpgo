@@ -31,8 +31,14 @@ option(PGO_ENABLE_GMSH "Enable GMSH support" OFF)
 project(libpgo LANGUAGES CXX C)
 
 include(CTest)
+# BUILD_TESTING controls libpgo's tests only. Hide it from dependencies with a
+# normal variable instead of rewriting the cache entry: a configure that failed
+# part-way used to leave the cache OFF, so every later configure silently
+# dropped all tests while ctest kept running stale binaries. CMP0077 NEW makes
+# option(BUILD_TESTING) in dependencies honor the normal variable.
 set(PGO_BUILD_TESTING ${BUILD_TESTING})
-set(BUILD_TESTING OFF CACHE BOOL "Disable third-party tests during dependency configuration" FORCE)
+set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
+set(BUILD_TESTING OFF)
 
 set(PGO_CLANGD_BUILD_DIR "${CMAKE_SOURCE_DIR}/build")
 set(PGO_CLANGD_COMPILE_COMMANDS "${PGO_CLANGD_BUILD_DIR}/compile_commands.json")
@@ -407,7 +413,7 @@ endfunction()
 
 add_subdirectory(src)
 
-set(BUILD_TESTING ${PGO_BUILD_TESTING} CACHE BOOL "Enable testing" FORCE)
+set(BUILD_TESTING ${PGO_BUILD_TESTING})
 
 if(BUILD_TESTING)
   message(STATUS "Testing enabled.")

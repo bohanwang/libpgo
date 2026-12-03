@@ -2,7 +2,6 @@ if(TARGET Eigen3::Eigen)
 else()
   message(STATUS "Loading eigen...")
 
-  set(BUILD_TESTING OFF CACHE BOOL "eigen build test" FORCE)
   set(BUILD_EXAMPLES OFF CACHE BOOL "eigen build examples" FORCE)
   set(EIGEN_BUILD_CMAKE_PACKAGE ON CACHE BOOL "eigen build cmake package" FORCE)
 
@@ -30,8 +29,16 @@ else()
   set(EIGEN_BUILD_VERSION "")
 
   # As a subproject, Eigen 5 builds none of its tests, BLAS or LAPACK, so it
-  # no longer probes for a Fortran compiler.
+  # no longer probes for a Fortran compiler. It does declare BUILD_TESTING with
+  # cmake_dependent_option(), which rewrites the cache entry from the normal
+  # variable (OFF while dependencies configure); keep the user's setting.
+  set(_pgo_build_testing_cache "$CACHE{BUILD_TESTING}")
   FetchContent_MakeAvailable(Eigen3)
+  if(DEFINED CACHE{BUILD_TESTING})
+    set_property(CACHE BUILD_TESTING PROPERTY TYPE BOOL)
+    set_property(CACHE BUILD_TESTING PROPERTY VALUE "${_pgo_build_testing_cache}")
+  endif()
+  unset(_pgo_build_testing_cache)
 
   message(STATUS "Done.")
 endif()
