@@ -503,3 +503,43 @@ TEST(MeshGTest, ClosestTetQueryHonorsElementFlagsForEitherBuild)
     }
   }
 }
+
+TEST(MeshGTest, RemoveIdenticalVerticesMergesEveryDuplicate)
+{
+  const std::vector<Vec3d> vertices = {
+    Vec3d(0, 0, 0), Vec3d(0, 0, 0), Vec3d(1, 0, 0), Vec3d(1, 0, 0), Vec3d(2, 0, 0), Vec3d(2, 0, 0), Vec3d(1, 0, 0),
+  };
+  const TriMeshGeo mesh(vertices, { Vec3i(0, 2, 4), Vec3i(1, 3, 5), Vec3i(6, 4, 0) });
+
+  std::vector<int> newToOld, oldToNew;
+  const TriMeshGeo merged = pgo::Mesh::removeIdenticalVertices(mesh.ref(), &newToOld, &oldToNew);
+  ASSERT_EQ(merged.numVertices(), 3);
+  ASSERT_EQ(newToOld.size(), 3u);
+  ASSERT_EQ(oldToNew.size(), vertices.size());
+  for (int i = 0; i < merged.numVertices(); i++)
+    EXPECT_EQ(merged.pos(i), vertices[newToOld[i]]);
+  for (size_t i = 0; i < vertices.size(); i++) {
+    ASSERT_GE(oldToNew[i], 0);
+    ASSERT_LT(oldToNew[i], 3);
+    EXPECT_EQ(merged.pos(oldToNew[i]), vertices[i]);
+  }
+  ASSERT_EQ(merged.numTriangles(), 3);
+  EXPECT_EQ(merged.tri(0), merged.tri(1));
+  for (int t = 0; t < mesh.numTriangles(); t++)
+    for (int k = 0; k < 3; k++)
+      EXPECT_EQ(merged.pos(merged.tri(t)[k]), mesh.pos(t, k));
+
+  newToOld.assign(5, 99);
+  oldToNew.assign(5, 99);
+  const std::vector<Vec3d> unique = pgo::Mesh::removeIdenticalVertices(vertices, &newToOld, &oldToNew);
+  ASSERT_EQ(unique.size(), 3u);
+  ASSERT_EQ(newToOld.size(), 3u);
+  ASSERT_EQ(oldToNew.size(), vertices.size());
+  for (size_t i = 0; i < unique.size(); i++)
+    EXPECT_EQ(unique[i], vertices[newToOld[i]]);
+  for (size_t i = 0; i < vertices.size(); i++) {
+    ASSERT_GE(oldToNew[i], 0);
+    ASSERT_LT(oldToNew[i], 3);
+    EXPECT_EQ(unique[oldToNew[i]], vertices[i]);
+  }
+}

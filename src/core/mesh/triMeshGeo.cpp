@@ -514,9 +514,12 @@ std::vector<Vec3d> removeIdenticalVertices(const std::vector<Vec3d> &vertices,
   ret.push_back(vertices[indices[0]]);
   if (newVtxID2OldVtxID)
     *newVtxID2OldVtxID = { indices[0] };
-  if (oldVtxID2NewVtxID)
+  if (oldVtxID2NewVtxID) {
     oldVtxID2NewVtxID->assign(vertices.size(), -1);
+    (*oldVtxID2NewVtxID)[indices[0]] = 0;
+  }
 
+  // i: first vertex of the current group of identical vertices
   for (size_t i = 0, j = 1; j < indices.size(); j++) {
     if (vertices[indices[i]] == vertices[indices[j]]) {
       if (oldVtxID2NewVtxID)
@@ -529,7 +532,7 @@ std::vector<Vec3d> removeIdenticalVertices(const std::vector<Vec3d> &vertices,
         newVtxID2OldVtxID->push_back(indices[j]);
 
       ret.push_back(vertices[indices[j]]);
-      i = j - 1;
+      i = j;
     }
   }
 
@@ -696,6 +699,7 @@ TriMeshGeo removeIdenticalVertices(const TriMeshRef meshRef, std::vector<int> *n
     *newVtxID2OldVtxID = { indices[0] };
   old2new[indices[0]] = 0;
 
+  // i: first vertex of the current group of identical vertices
   for (size_t i = 0, j = 1; j < indices.size(); j++) {
     if (meshRef.pos(indices[i]) == meshRef.pos(indices[j])) {
       old2new[indices[j]] = static_cast<int>(newVertices.size()) - 1;
@@ -706,7 +710,7 @@ TriMeshGeo removeIdenticalVertices(const TriMeshRef meshRef, std::vector<int> *n
       if (newVtxID2OldVtxID) {
         newVtxID2OldVtxID->push_back(indices[j]);
       }
-      i = j - 1;
+      i = j;
     }
   }
 
