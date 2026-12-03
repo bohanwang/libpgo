@@ -732,3 +732,131 @@ TEST(DeformationModelEnergyMaxStepGTest, TinyTetIsLimitedExactlyLikeItsUnitSized
   const auto observation = tiny.assembler->computeMaxStepObservation((tiny.restPositions + invertedU).eval().data(), tinyDx.data());
   EXPECT_TRUE(observation.hasIllegalInitialState);
 }
+
+namespace
+{
+// Deterministic set of rotations that do not map the coordinate axes onto
+// themselves, so that exact zeros in the determinant cubic become roundoff.
+std::vector<ES::M3d> makeTestRotations()
+{
+  std::vector<ES::M3d> rotations;
+  for (int i = 0; i < 6; i++) {
+    for (int j = 0; j < 6; j++) {
+      const double a = 0.37 + 1.03 * i;
+      const double b = 0.21 + 0.53 * j;
+      const ES::V3d axis = ES::V3d(std::cos(a) * std::sin(b), std::sin(a) * std::sin(b), std::cos(b)).normalized();
+      rotations.emplace_back(Eigen::AngleAxisd(0.3 + 0.9 * i + 0.4 * j, axis).toRotationMatrix());
+    }
+  }
+  return rotations;
+}
+
+// Canonical tet in which vertices 2 and 3 move toward vertex 0 so that both
+// edge vectors scale by (1 - 2 alpha): det(F(alpha)) = (1 - 2 alpha)^2. It only
+// touches zero at alpha = 0.5, and is <= kTetRelativeDetEps from
+// alpha = 0.5 - 0.5e-4 on.
+const ES::V3d kRankTwoRest[4] = { ES::V3d(0, 0, 0), ES::V3d(1, 0, 0), ES::V3d(0.3, 1, 0), ES::V3d(0.2, 0.1, 1) };
+const ES::V3d kRankTwoDir[4] = { ES::V3d(0, 0, 0), ES::V3d(0, 0, 0), ES::V3d(-0.6, -2, 0), ES::V3d(-0.4, -0.2, -2) };
+constexpr double kRankTwoFirstInfeasibleAlpha = 0.5 - 0.5e-4;
+}  // namespace
+
+TEST(DeformationModelEnergyMaxStepGTest, RankTwoCollapseIsCaughtInEveryRestFrame)
+{
+  using namespace pgo::SolidDeformationModel;
+  int numCases = 0;
+  for (const ES::M3d &R : makeTestRotations()) {
+    for (double s : { 1e-3, 0.7, 25.0 }) {
+      ES::M3d Dm, dDs;
+      for (int j = 0; j < 3; j++) {
+        Dm.col(j) = s * R * (kRankTwoRest[j + 1] - kRankTwoRest[0]);
+        dDs.col(j) = s * R * (kRankTwoDir[j + 1] - kRankTwoDir[0]);
+      }
+      const ES::M3d DmInv = Dm.inverse();
+      const ES::M3d F0 = Dm * DmInv;
+      const ES::M3d dF = dDs * DmInv;
+
+      const auto poly = buildDeterminantCubicFromAffineMatrixPath(F0.data(), dF.data(), kTetRelativeDetEps);
+      const ConservativeFeasibleAlphaResult result = findConservativeFeasibleAlpha(poly, kTetRelativeDetEps);
+      EXPECT_FALSE(result.illegalInitialState);
+      EXPECT_LT(result.alpha, kRankTwoFirstInfeasibleAlpha) << "case " << numCases << ", c3 = " << poly.c3;
+      EXPECT_GT(result.alpha, 0.45) << "case " << numCases;
+      EXPECT_GT((F0 + result.alpha * dF).determinant(), kTetRelativeDetEps) << "case " << numCases;
+      numCases++;
+    }
+  }
+}
+
+TEST(DeformationModelEnergyMaxStepGTest, TetRankTwoCollapseIsLimitedInRotatedFrames)
+{
+  const std::vector<ES::M3d> rotations = makeTestRotations();
+  for (size_t ri = 0; ri < rotations.size(); ri += 5) {
+    const ES::M3d &R = rotations[ri];
+    std::vector<double> vertices;
+    ES::VXd du(12);
+    for (int v = 0; v < 4; v++) {
+      const ES::V3d x = R * kRankTwoRest[v];
+      vertices.insert(vertices.end(), { x[0], x[1], x[2] });
+      du.segment<3>(v * 3) = R * kRankTwoDir[v];
+    }
+
+    EnergyFixture fixture = makeTetFixture(vertices, { 0, 1, 2, 3 });
+    const ES::VXd zeroU = ES::VXd::Zero(12);
+    const double alpha = fixture.energy->computeMaxStepSize(zeroU, du);
+    EXPECT_LT(alpha, kRankTwoFirstInfeasibleAlpha) << "rotation " << ri;
+    EXPECT_GT(alpha, 0.45) << "rotation " << ri;
+    EXPECT_GT(tetDeterminant(*fixture.mesh, 0, fixture.restPositions + alpha * du), 0.0) << "rotation " << ri;
+  }
+}
+
+TEST(DeformationModelEnergyMaxStepGTest, CubicRankTwoCollapseIsLimitedInRotatedFrames)
+{
+  // u0 rotates the unit cube by R; du then squashes it along R's y and z axes:
+  // F(alpha) = R diag(1, 1 - 2 alpha, 1 - 2 alpha) at every quadrature point.
+  const std::vector<ES::M3d> rotations = makeTestRotations();
+  for (size_t ri = 0; ri < rotations.size(); ri += 5) {
+    const ES::M3d &R = rotations[ri];
+    EnergyFixture fixture = makeSingleCubicFixture();
+    ES::VXd u0(24), du(24);
+    for (int v = 0; v < 8; v++) {
+      const ES::V3d X = fixture.restPositions.segment<3>(v * 3);
+      u0.segment<3>(v * 3) = R * X - X;
+      du.segment<3>(v * 3) = -2.0 * R * ES::V3d(0.0, X[1], X[2]);
+    }
+
+    const double alpha = fixture.energy->computeMaxStepSize(u0, du);
+    EXPECT_LT(alpha, kRankTwoFirstInfeasibleAlpha) << "rotation " << ri;
+    EXPECT_GT(alpha, 0.45) << "rotation " << ri;
+    EXPECT_GT(minCubicDeterminant(*fixture.mesh, *fixture.manager, 0, fixture.restPositions + u0 + alpha * du), 0.0)
+      << "rotation " << ri;
+  }
+}
+
+TEST(DeformationModelEnergyMaxStepGTest, DeterminantTouchingTheThresholdStopsBeforeTheTouchPoint)
+{
+  using namespace pgo::SolidDeformationModel;
+  // g(alpha) = det - eps = (1 - 2 alpha)^2 (+ a rounding-level cubic term):
+  // a double root at 0.5. g stays >= 0 but reaches the threshold, so the step
+  // must stop strictly before 0.5 instead of passing through it.
+  for (double c3 : { 0.0, 1e-16, -1e-16 }) {
+    pgo::BasicAlgorithms::CubicPolynomial poly;
+    poly.c0 = 1.0;
+    poly.c1 = -4.0;
+    poly.c2 = 4.0;
+    poly.c3 = c3;
+    const ConservativeFeasibleAlphaResult result = findConservativeFeasibleAlpha(poly, kTetRelativeDetEps);
+    EXPECT_FALSE(result.illegalInitialState);
+    EXPECT_LT(result.alpha, 0.5) << "c3 = " << c3;
+    EXPECT_NEAR(result.alpha, 0.5 * kMaterialMaxStepInteriorSafety, 1e-9) << "c3 = " << c3;
+  }
+
+  // dipping just below the threshold stops before the first crossing
+  pgo::BasicAlgorithms::CubicPolynomial dip;
+  dip.c0 = 1.0 - 1e-8;
+  dip.c1 = -4.0;
+  dip.c2 = 4.0;
+  dip.c3 = 1e-16;
+  const double firstRoot = 0.5 * (1.0 - std::sqrt(1e-8));
+  const ConservativeFeasibleAlphaResult result = findConservativeFeasibleAlpha(dip, kTetRelativeDetEps);
+  EXPECT_LT(result.alpha, firstRoot);
+  EXPECT_NEAR(result.alpha, firstRoot * kMaterialMaxStepInteriorSafety, 1e-9);
+}
