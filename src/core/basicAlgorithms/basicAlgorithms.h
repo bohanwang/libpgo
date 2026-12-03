@@ -180,28 +180,32 @@ std::size_t binarySearchGetIndex(const RamdomAccessRange &sortedVector, const T 
 }
 
 // assume distance between keys can be measured using distance(const Key & a, const Key & b)
+// return end() only if the set is empty
 template<class Set, class T, class Distance>
 typename Set::const_iterator findClosestElementInSet(const Set &set, const T &val, Distance dist)
 {
   auto after = set.lower_bound(val);
-  if (after == set.begin() || *after == val)
+  if (after == set.begin())  // val is not above any element, or the set is empty
     return after;
-  auto before = after;
-  before--;
-  if (dist(*after, val) < dist(val, *before))
+  auto before = std::prev(after);
+  if (after == set.end())  // val is above every element
+    return before;
+  if (*after == val || dist(*after, val) < dist(val, *before))
     return after;
   return before;
 }
 
+// return end() only if the map is empty
 template<class Map, class T, class Distance>
 typename Map::const_iterator findClosestElementInMap(const Map &map, const T &val, Distance dist)
 {
   auto after = map.lower_bound(val);
-  if (after == map.begin() || after->first == val)
+  if (after == map.begin())  // val is not above any key, or the map is empty
     return after;
-  auto before = after;
-  before--;
-  if (dist(after->first, val) < dist(val, before->first))
+  auto before = std::prev(after);
+  if (after == map.end())  // val is above every key
+    return before;
+  if (after->first == val || dist(after->first, val) < dist(val, before->first))
     return after;
   return before;
 }
