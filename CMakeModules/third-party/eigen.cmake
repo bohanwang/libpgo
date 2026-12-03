@@ -17,7 +17,21 @@ else()
     FIND_PACKAGE_ARGS NAMES Eigen3
   )
 
+  # Eigen 3.4 configures its optional BLAS target even when BUILD_TESTING is
+  # off. On Windows, CheckLanguage can pick up an unrelated MinGW gfortran from
+  # PATH and then fail to combine it with MSVC. libpgo does not use Eigen's
+  # BLAS target, so suppress only that probe unless Fortran was set explicitly.
+  if(WIN32 AND NOT DEFINED CMAKE_Fortran_COMPILER)
+    set(CMAKE_Fortran_COMPILER NOTFOUND)
+    set(_pgo_suppressed_eigen_fortran_probe TRUE)
+  endif()
+
   FetchContent_MakeAvailable(Eigen3)
+
+  if(_pgo_suppressed_eigen_fortran_probe)
+    unset(CMAKE_Fortran_COMPILER)
+    unset(_pgo_suppressed_eigen_fortran_probe)
+  endif()
 
   message(STATUS "Done.")
 endif()

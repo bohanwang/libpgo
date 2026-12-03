@@ -4,6 +4,7 @@ modified from pybind11 example
 
 import os
 import re
+import shlex
 import subprocess
 import sys
 import platform
@@ -83,7 +84,8 @@ class CMakeBuild(build_ext):
         # Adding CMake arguments set as environment variable
         # (needed e.g. to build for ARM OSx on conda-forge)
         if "CMAKE_ARGS" in os.environ:
-            cmake_args += [item for item in os.environ["CMAKE_ARGS"].split(" ") if item]
+            # Respect shell quoting so arguments containing spaces survive.
+            cmake_args += shlex.split(os.environ["CMAKE_ARGS"], posix=sys.platform != "win32")
 
         # In this example, we pass in the version to C++. You might not need to.
         cmake_args += [f"-DPYPGO_VERSION_INFO={self.distribution.get_version()}"]

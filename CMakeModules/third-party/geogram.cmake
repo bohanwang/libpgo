@@ -90,6 +90,15 @@ _libpgo_replace_in_file(
 
 add_subdirectory(${geogram_SOURCE_DIR} ${geogram_BINARY_DIR} EXCLUDE_FROM_ALL)
 
+if(TARGET OpenMP::OpenMP_CXX)
+  # HLBFGS is compiled as an OBJECT library and includes omp.h when
+  # USE_OPENMP is defined, so it needs OpenMP's flags and include path.
+  target_link_libraries(geogram_third_party PRIVATE OpenMP::OpenMP_CXX)
+  target_compile_definitions(geogram_third_party PRIVATE USE_OPENMP)
+  # geogram uses the plain target_link_libraries signature.
+  target_link_libraries(geogram OpenMP::OpenMP_CXX)
+endif()
+
 set_target_properties(geogram PROPERTIES CXX_STANDARD 14)
 
 message(STATUS "Done.")

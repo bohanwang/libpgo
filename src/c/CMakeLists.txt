@@ -1,5 +1,6 @@
 set(LIBPGO_C_HEADERS
   pgo_c.h
+  pgo_c_def.h
 )
 
 set(LIBPGO_C_SOURCES
@@ -12,7 +13,8 @@ set_target_properties(pgo_c PROPERTIES
   VERSION 0.0.2
   OUTPUT_NAME pgo_c
   SOVERSION 0
-  PUBLIC_HEADER "pgo_c.h"
+  # pgo_c.h includes pgo_c_def.h, so both must be installed.
+  PUBLIC_HEADER "${LIBPGO_C_HEADERS}"
 )
 
 target_include_directories(pgo_c PUBLIC
