@@ -313,3 +313,65 @@ TEST(VolumetricMeshGTest, AddMaterialAssignsEachElementToExactlyOneRegion)
     }
   }
 }
+
+namespace
+{
+const char *kUnitTetVertices = "1 0 0 0\n2 1 0 0\n3 0 1 0\n4 0 0 1\n";
+const char *kUnitTetElementsAndMaterial = "*ELEMENTS\nTET\n1 4 0\n1 1 2 3 4\n"
+                                          "*MATERIAL mat\nENU, 1000, 1e6, 0.4\n*REGION\nallElements, mat\n";
+
+void expectUnitTet(const fs::path &path)
+{
+  SCOPED_TRACE(path.string());
+  try {
+    TetMesh mesh(path.string().c_str(), VolumetricMesh::ASCII, 0);
+    ASSERT_EQ(mesh.getNumVertices(), 4);
+    ASSERT_EQ(mesh.getNumElements(), 1);
+    EXPECT_EQ(mesh.getVertex(1), Vec3d(1, 0, 0));
+    EXPECT_EQ(mesh.getVertex(3), Vec3d(0, 0, 1));
+    EXPECT_DOUBLE_EQ(mesh.getElementMaterial(0)->getDensity(), 1000.0);
+  }
+  catch (int code) {
+    FAIL() << "loading threw " << code;
+  }
+}
+}  // namespace
+
+TEST(VolumetricMeshGTest, IncludedFilesAreParsedLikeTheIncludingFile)
+{
+  ScopedTempDir tempDir;
+  const fs::path &dir = tempDir.path();
+
+  // an included file may start with comments and blank lines
+  writeTextFile(dir / "commented.inc", std::string("# the vertex block\n\n4 3 0 0\n") + kUnitTetVertices);
+  writeTextFile(dir / "commented.veg", std::string("*VERTICES\n*INCLUDE commented.inc\n") + kUnitTetElementsAndMaterial);
+  expectUnitTet(dir / "commented.veg");
+
+  // an empty included file contributes nothing; the following line keeps its spaces
+  writeTextFile(dir / "empty.inc", "");
+  writeTextFile(dir / "empty.veg", std::string("*VERTICES\n4 3 0 0\n1 0 0 0\n*INCLUDE empty.inc\n2 1 0 0\n3 0 1 0\n4 0 0 1\n") + kUnitTetElementsAndMaterial);
+  expectUnitTet(dir / "empty.veg");
+
+  // a nested include is found next to the file that includes it
+  fs::create_directories(dir / "parts");
+  writeTextFile(dir / "parts" / "vertices.inc", std::string("4 3 0 0\n") + kUnitTetVertices);
+  writeTextFile(dir / "parts" / "mesh.inc", std::string("*VERTICES\n*INCLUDE vertices.inc\n") + kUnitTetElementsAndMaterial);
+  writeTextFile(dir / "nested.veg", "# the whole mesh is included\n*INCLUDE parts/mesh.inc\n");
+  expectUnitTet(dir / "nested.veg");
+
+  // ... and, as before, also next to the top-level file
+  writeTextFile(dir / "top-vertices.inc", std::string("4 3 0 0\n") + kUnitTetVertices);
+  writeTextFile(dir / "parts" / "top.inc", std::string("*VERTICES\n*INCLUDE top-vertices.inc\n") + kUnitTetElementsAndMaterial);
+  writeTextFile(dir / "top.veg", "*INCLUDE parts/top.inc\n");
+  expectUnitTet(dir / "top.veg");
+
+  // an absolute path is used as is
+  writeTextFile(dir / "absolute.veg", "*VERTICES\n*INCLUDE " + fs::absolute(dir / "parts" / "vertices.inc").generic_string() + "\n" + kUnitTetElementsAndMaterial);
+  expectUnitTet(dir / "absolute.veg");
+
+  // a missing include file and an include cycle are errors, not crashes
+  writeTextFile(dir / "missing.veg", std::string("*VERTICES\n*INCLUDE no-such-file.inc\n") + kUnitTetElementsAndMaterial);
+  EXPECT_ANY_THROW(TetMesh((dir / "missing.veg").string().c_str(), VolumetricMesh::ASCII, 0));
+  writeTextFile(dir / "cycle.veg", "*INCLUDE cycle.veg\n");
+  EXPECT_ANY_THROW(TetMesh((dir / "cycle.veg").string().c_str(), VolumetricMesh::ASCII, 0));
+}

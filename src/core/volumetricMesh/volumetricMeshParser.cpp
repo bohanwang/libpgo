@@ -32,8 +32,10 @@
 
 #include "volumetricMeshParser.h"
 #include "fileIO.h"
+#include "stringHelper.h"
 
 #include <cstring>
+#include <filesystem>
 
 namespace pgo
 {
@@ -66,6 +68,9 @@ int VolumetricMeshParser::open(const char *filename)
   // else, everything before '/' is directory name, and everything after is filename
   directoryName = BasicAlgorithms::getPathDirectoryName(filename);
 
+  // a parser can be reopened (e.g., for the .node and .ele files)
+  close();
+
   // now, directoryName has been extracted
   fin = fopen(filename, "r");
   if (!fin)
@@ -73,6 +78,7 @@ int VolumetricMeshParser::open(const char *filename)
 
   // fileStackDepth=0;
   fileStack.push_back(fin);
+  directoryStack.push_back(directoryName);
 
   return 0;
 }
@@ -90,6 +96,7 @@ void VolumetricMeshParser::rewindToStart()
   while (fileStack.size() > 1) {
     fclose(fileStack[fileStack.size() - 1]);
     fileStack.pop_back();
+    directoryStack.pop_back();
   }
 
   // now, we have fileStackDepth == 0
@@ -103,6 +110,8 @@ void VolumetricMeshParser::close()
     fclose(fileStack[fileStack.size() - 1]);
     fileStack.pop_back();
   }
+  directoryStack.clear();
+  fin = nullptr;
 }
 
 void VolumetricMeshParser::beautifyLine(char *s, int numRetainedSpaces, int removeWhitespace_)
@@ -126,57 +135,82 @@ void VolumetricMeshParser::beautifyLine(char *s, int numRetainedSpaces, int remo
 
 char *VolumetricMeshParser::getNextLine(char *s, int numRetainedSpaces, int removeWhitespace_)
 {
-  char *code;
-  do {
-    while (((code = fgets(s, 1023, fin)) == nullptr) && (fileStack.size() > 1))  // if EOF, pop previous file from stack
-    {
+  if (fileStack.empty())  // no file is open
+    return nullptr;
+
+  while (true) {
+    if (fgets(s, 1023, fin) == nullptr) {
+      if (fileStack.size() == 1)  // reached end of main file
+        return nullptr;
+
+      // end of an included file: continue after the *INCLUDE line
       fclose(fin);
       fileStack.pop_back();
-      fin = fileStack[fileStack.size() - 1];
+      directoryStack.pop_back();
+      fin = fileStack.back();
+      continue;
     }
 
-    if (code == nullptr)  // reached end of main file
-    {
-      return nullptr;
-    }
-  } while ((s[0] == '#') || (s[0] == 13) || (s[0] == 10));  // ignore comments and blank lines
+    // ignore comments and blank lines (also at the start of an included file)
+    if ((s[0] == '#') || (s[0] == 13) || (s[0] == 10))
+      continue;
 
-  beautifyLine(s, numRetainedSpaces, removeWhitespace_);
-
-  // handle the case where input is specified via *INCLUDE
-  while (strncmp(s, includeToken, includeTokenLength) == 0) {
-    // open up the new file
-    std::string newFile = &(s[includeTokenLength]);
-    std::string newFileCompleteName = directoryName + "/" + newFile;
-    FILE *finNew = fopen(newFileCompleteName.data(), "r");
-
-    if (!finNew) {
-      printf("Error: couldn't open include file %s.\n", newFileCompleteName.c_str());
-      // exit(1);
-      close();
-      throw -1;
+    // handle the case where input is specified via *INCLUDE; the token is
+    // matched before whitespace removal, which would join it with the filename
+    char *start = s;
+    while ((*start == ' ') || (*start == '\t'))
+      start++;
+    if (strncmp(start, includeToken, includeTokenLength) == 0) {
+      openIncludeFile(start + includeTokenLength);
+      continue;
     }
 
-    if ((code = fgets(s, 1023, finNew)) != nullptr)  // new file is not empty
-    {
-      beautifyLine(s, numRetainedSpaces, removeWhitespace_);
+    beautifyLine(s, numRetainedSpaces, removeWhitespace_);
 
+    // printf("%s\n", s);
+
+    return s;
+  }
+}
+
+void VolumetricMeshParser::openIncludeFile(const char *includeLine)
+{
+  // a file that includes itself would otherwise only stop when no more files can be opened
+  const size_t maxIncludeDepth = 64;
+  if (fileStack.size() > maxIncludeDepth) {
+    printf("Error: include files are nested more than %d levels deep (is a file including itself?).\n", (int)maxIncludeDepth);
+    close();
+    throw -1;
+  }
+
+  std::string newFile = BasicAlgorithms::strip(includeLine);
+
+  // relative paths are resolved next to the including file, and, for files
+  // that relied on it, next to the top-level file
+  std::vector<std::string> candidates;
+  if (std::filesystem::path(newFile).is_absolute())
+    candidates.push_back(newFile);
+  else {
+    candidates.push_back(directoryStack.back() + "/" + newFile);
+    if (directoryStack.back() != directoryName)
+      candidates.push_back(directoryName + "/" + newFile);
+  }
+
+  for (const std::string &newFileCompleteName : candidates) {
+    FILE *finNew = fopen(newFileCompleteName.c_str(), "r");
+    if (finNew) {
       // register the new file
       fileStack.push_back(finNew);
+      directoryStack.push_back(BasicAlgorithms::getPathDirectoryName(newFileCompleteName));
       fin = finNew;
-    }
-    else {
-      fclose(finNew);
-      printf("Warning: include file is empty.\n");
-      code = getNextLine(s, numRetainedSpaces);
-      beautifyLine(s, numRetainedSpaces, removeWhitespace_);
-      return code;
+      return;
     }
   }
 
-  // printf("%s\n", s);
-
-  return code;
+  printf("Error: couldn't open include file %s.\n", candidates.front().c_str());
+  // exit(1);
+  close();
+  throw -1;
 }
 
 // convert string to uppercase

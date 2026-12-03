@@ -32,6 +32,7 @@
 
 #pragma once
 
+#include <cstdio>
 #include <vector>
 #include <string>
 
@@ -56,6 +57,9 @@ public:
 
   // return the next line, s must be externally allocated string
   // if last line, return will be nullptr
+  // comments and blank lines are skipped; an "*INCLUDE file" line is replaced
+  // by the lines of that file, which is looked up next to the including file
+  // first and then next to the file passed to open()
   char *getNextLine(char *s, int numRetainedSpaces = 0, int removeWhitespace = 1);
 
   void rewindToStart();
@@ -66,8 +70,12 @@ public:
   static void beautifyLine(char *s, int numRetainedSpaces, int removeWhitespace = 1);  // strip whitespace + removes trailing "\n"
 
 protected:
+  // opens an included file and makes it the current one; throws if it cannot be opened
+  void openIncludeFile(const char *includeLine);
+
   FILE *fin = nullptr;
   std::vector<FILE *> fileStack;
+  std::vector<std::string> directoryStack;  // directory of each file in fileStack
   // int fileStackDepth;
 
   std::string directoryName;
