@@ -13,7 +13,11 @@ copyright to Bohan Wang
 namespace pgo {
 namespace Contact {
 namespace CIPC {
-static constexpr double kEps = 1e-20;  // numerical guard
+// Degeneracy guard. It is relative, so that it means the same thing at every
+// length scale: an edge counts as collapsed when it is shorter than 1e-10 times
+// the distance it is measured against, two directions as parallel when the
+// sine of their angle is below 1e-10. (classifyEE uses the same threshold.)
+static constexpr double kRel = 1e-20;
 
 // =========================================================================
 //  Distance type classification
@@ -36,8 +40,8 @@ PTDistType classifyPT(const V3d &p, const V3d &t0,
   double d21 = v.dot(e1);
   double denom = d00 * d11 - d01 * d01;
 
-  // Degenerate triangle guard
-  if (std::abs(denom) < kEps) {
+  // Degenerate triangle guard; denom = |e0 x e1|^2
+  if (denom <= kRel * d00 * d11) {
     // fall back to closest vertex
     double d0 = (p - t0).squaredNorm();
     double d1 = (p - t1).squaredNorm();
@@ -60,10 +64,11 @@ PTDistType classifyPT(const V3d &p, const V3d &t0,
   // Edge t0-t1:  parameterize by u in [0,1]
   auto edgeParam = [](const V3d &pp, const V3d &a, const V3d &b) -> double {
     V3d ab = b - a;
+    V3d ap = pp - a;
     double len2 = ab.squaredNorm();
-    if (len2 < kEps)
+    if (len2 <= kRel * ap.squaredNorm())
       return 0.0;
-    return std::clamp(ab.dot(pp - a) / len2, 0.0, 1.0);
+    return std::clamp(ab.dot(ap) / len2, 0.0, 1.0);
   };
 
   auto edgeDist2 = [&](const V3d &pp, const V3d &a, const V3d &b) -> double {
@@ -230,7 +235,7 @@ double peSqDist(const V3d &p, const V3d &e0, const V3d &e1)
   V3d e = e1 - e0;
   V3d v = p - e0;
   double len2 = e.squaredNorm();
-  if (len2 < kEps)
+  if (len2 <= kRel * v.squaredNorm())
     return v.squaredNorm();
   double t = v.dot(e) / len2;
   V3d r = v - t * e;
@@ -245,7 +250,7 @@ V9d peSqDistGrad(const V3d &p, const V3d &e0, const V3d &e1)
   V3d a = p - e0;   // 3
   V3d b = e1 - e0;  // 3
   double gamma = b.squaredNorm();
-  if (gamma < kEps) {
+  if (gamma <= kRel * a.squaredNorm()) {
     // degenerate edge: fall back to PP(p, e0)
     V9d g;
     g.setZero();
@@ -325,7 +330,7 @@ double ptSqDist(const V3d &p, const V3d &t0,
 {
   V3d n = (t1 - t0).cross(t2 - t0);
   double nn = n.squaredNorm();
-  if (nn < kEps)
+  if (nn <= kRel * (t1 - t0).squaredNorm() * (t2 - t0).squaredNorm())
     return (p - t0).squaredNorm();  // degenerate
   double dn = (p - t0).dot(n);
   return dn * dn / nn;
@@ -375,9 +380,10 @@ double eeSqDist(const V3d &ea0, const V3d &ea1,
   double denom = a * c - b_val * b_val;
 
   double s, t;
-  if (std::abs(denom) < kEps) {
+  // denom = |da x db|^2
+  if (denom <= kRel * a * c) {
     s = 0.0;
-    t = (c > kEps) ? e / c : 0.0;
+    t = (c > 0) ? e / c : 0.0;
   }
   else {
     s = (b_val * e - c * d) / denom;

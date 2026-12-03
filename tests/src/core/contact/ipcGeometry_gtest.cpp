@@ -258,3 +258,94 @@ TEST(IPCGeometryGTest, CCDPartialBoundRetainsFiniteInitialGapReserve)
       motion, zero, zero, zero, thickness, 0.25), 0.25);
   }
 }
+
+namespace
+{
+// relative comparison for values that should agree up to rounding
+void expectRelativelyNear(double got, double expected, double tolerance, const char *what, double scale)
+{
+  EXPECT_LE(std::abs(got - expected), tolerance * std::abs(expected) + std::numeric_limits<double>::min())
+    << what << " at scale " << scale << ": got " << got << ", expected " << expected;
+}
+
+template<class Derived1, class Derived2>
+void expectRelativelyNear(const Eigen::MatrixBase<Derived1> &got, const Eigen::MatrixBase<Derived2> &expected, double tolerance,
+  const char *what, double scale)
+{
+  EXPECT_LE((got - expected).norm(), tolerance * expected.norm() + std::numeric_limits<double>::min())
+    << what << " at scale " << scale << ":\n"
+    << got.transpose() << "\nexpected\n"
+    << expected.transpose();
+}
+}  // namespace
+
+TEST(IPCGeometryGTest, DistancesAreScaleInvariant)
+{
+  using pgo::Contact::CIPC::EEDistType;
+  using pgo::Contact::CIPC::PTDistType;
+
+  // point over the face, over an edge, beyond a vertex, and below the face
+  const ES::V3d t0(0.0, 0.0, 0.0), t1(1.0, 0.0, 0.0), t2(0.0, 1.0, 0.0);
+  const ES::V3d points[] = { ES::V3d(0.25, 0.25, 0.1), ES::V3d(0.5, -0.3, 0.2), ES::V3d(-0.4, -0.2, 0.3), ES::V3d(0.3, 0.6, -0.05) };
+  const PTDistType pointTypes[] = { PTDistType::PT, PTDistType::PE_PT0T1, PTDistType::PP_PT0, PTDistType::PT };
+
+  // crossing edges, an endpoint closest to the other edge, and two endpoints closest
+  const std::array<ES::V3d, 4> edges[] = {
+    { ES::V3d(0, 0, 0), ES::V3d(1, 0, 0), ES::V3d(0.5, -0.5, 0.2), ES::V3d(0.4, 0.5, 0.25) },
+    { ES::V3d(0, 0, 0), ES::V3d(1, 0, 0), ES::V3d(0.5, 0.3, 0.2), ES::V3d(0.6, 1.5, 0.1) },
+    { ES::V3d(0, 0, 0), ES::V3d(1, 0, 0), ES::V3d(1.3, 0.2, 0.1), ES::V3d(2.0, 0.5, 0.1) },
+  };
+  const EEDistType edgeTypes[] = { EEDistType::EE, EEDistType::PE_Eb0_Ea, EEDistType::PP_Ea1Eb0 };
+
+  for (size_t i = 0; i < std::size(points); i++)
+    ASSERT_EQ(distance::classifyPT(points[i], t0, t1, t2), pointTypes[i]) << "point " << i;
+  for (size_t i = 0; i < std::size(edges); i++)
+    ASSERT_EQ(distance::classifyEE(edges[i][0], edges[i][1], edges[i][2], edges[i][3]), edgeTypes[i]) << "edge pair " << i;
+
+  constexpr double tol = 1e-10;
+  for (double s : { 1e3, 1e-3, 1e-6, 1e-9, 1e-12 }) {
+    const ES::V3d st0 = s * t0, st1 = s * t1, st2 = s * t2;
+    for (size_t i = 0; i < std::size(points); i++) {
+      const ES::V3d &p = points[i];
+      const ES::V3d sp = s * p;
+      EXPECT_EQ(distance::classifyPT(sp, st0, st1, st2), pointTypes[i]) << "point " << i << " at scale " << s;
+      expectRelativelyNear(distance::computePTSqDist(sp, st0, st1, st2), s * s * distance::computePTSqDist(p, t0, t1, t2), tol, "PT distance", s);
+      expectRelativelyNear(distance::computePTSqDistGrad(sp, st0, st1, st2), s * distance::computePTSqDistGrad(p, t0, t1, t2), tol, "PT gradient", s);
+      expectRelativelyNear(distance::computePTSqDistHess(sp, st0, st1, st2), distance::computePTSqDistHess(p, t0, t1, t2), tol, "PT Hessian", s);
+
+      // the per-feature primitives on their own
+      expectRelativelyNear(distance::ptSqDist(sp, st0, st1, st2), s * s * distance::ptSqDist(p, t0, t1, t2), tol, "point-plane distance", s);
+      expectRelativelyNear(distance::peSqDist(sp, st0, st1), s * s * distance::peSqDist(p, t0, t1), tol, "point-line distance", s);
+      expectRelativelyNear(distance::peSqDistGrad(sp, st0, st1), s * distance::peSqDistGrad(p, t0, t1), tol, "point-line gradient", s);
+    }
+    for (size_t i = 0; i < std::size(edges); i++) {
+      const auto &e = edges[i];
+      const ES::V3d a0 = s * e[0], a1 = s * e[1], b0 = s * e[2], b1 = s * e[3];
+      EXPECT_EQ(distance::classifyEE(a0, a1, b0, b1), edgeTypes[i]) << "edge pair " << i << " at scale " << s;
+      expectRelativelyNear(distance::computeEESqDist(a0, a1, b0, b1), s * s * distance::computeEESqDist(e[0], e[1], e[2], e[3]), tol, "EE distance", s);
+      expectRelativelyNear(distance::computeEESqDistGrad(a0, a1, b0, b1), s * distance::computeEESqDistGrad(e[0], e[1], e[2], e[3]), tol, "EE gradient", s);
+      expectRelativelyNear(distance::eeSqDist(a0, a1, b0, b1), s * s * distance::eeSqDist(e[0], e[1], e[2], e[3]), tol, "line-line distance", s);
+    }
+  }
+
+  // the face distance at the micron scale: 0.1 um above a 1 um triangle
+  const double um = 1e-6;
+  EXPECT_NEAR(distance::computePTSqDist(points[0] * um, t0 * um, t1 * um, t2 * um), 0.01 * um * um, 1e-12 * um * um);
+}
+
+TEST(IPCGeometryGTest, DegeneratePrimitivesFallBackToLowerDimensionalDistances)
+{
+  for (double s : { 1.0, 1e-9 }) {
+    // a zero-length edge acts as a point, a collinear triangle as its closest vertex
+    const ES::V3d p(0.3 * s, 0.4 * s, 1.2 * s), e(0.1 * s, 0.1 * s, 0.1 * s);
+    expectRelativelyNear(distance::peSqDist(p, e, e), (p - e).squaredNorm(), 1e-14, "point to collapsed edge", s);
+    expectRelativelyNear(distance::peSqDistGrad(p, e, e).head<3>(), 2.0 * (p - e), 1e-14, "point to collapsed edge gradient", s);
+    EXPECT_TRUE(std::isfinite(distance::ptSqDist(p, e, e, e)));
+    const ES::V3d c0(0, 0, 0), c1(s, 0, 0), c2(2 * s, 0, 0);
+    const auto type = distance::classifyPT(ES::V3d(2.2 * s, 0.1 * s, 0), c0, c1, c2);
+    EXPECT_EQ(type, pgo::Contact::CIPC::PTDistType::PP_PT2) << "scale " << s;
+    // parallel edges have no interior closest pair
+    const double d2 = distance::eeSqDist(ES::V3d(0, 0, 0), ES::V3d(s, 0, 0), ES::V3d(0, s, 0), ES::V3d(s, s, 0));
+    expectRelativelyNear(d2, s * s, 1e-14, "parallel edges", s);
+  }
+}
