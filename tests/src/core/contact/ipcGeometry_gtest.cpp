@@ -5,9 +5,12 @@
 #include "ipc/geometry/ipcDistancePrimitives.h"
 #include "ipc/geometry/ipcHessianProjection.h"
 
+#include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <limits>
+#include <random>
 
 namespace
 {
@@ -256,6 +259,157 @@ TEST(IPCGeometryGTest, CCDPartialBoundRetainsFiniteInitialGapReserve)
     // original chord remains certifiable, including a shorter requested time.
     EXPECT_DOUBLE_EQ(ccd::pointTriangleCCD(p, zero, ES::V3d(scale, 0, 0), ES::V3d(0, scale, 0),
       motion, zero, zero, zero, thickness, 0.25), 0.25);
+  }
+}
+
+namespace
+{
+double ccdStep(bool pointTriangle, const ES::V12d &x, const ES::V12d &dx)
+{
+  return pointTriangle ?
+    ccd::pointTriangleCCD(x.segment<3>(0), x.segment<3>(3), x.segment<3>(6), x.segment<3>(9),
+      dx.segment<3>(0), dx.segment<3>(3), dx.segment<3>(6), dx.segment<3>(9)) :
+    ccd::edgeEdgeCCD(x.segment<3>(0), x.segment<3>(3), x.segment<3>(6), x.segment<3>(9),
+      dx.segment<3>(0), dx.segment<3>(3), dx.segment<3>(6), dx.segment<3>(9));
+}
+
+// Smallest sampled squared distance along the chord x + t dx, t in [0, step].
+double sampledSqDistance(bool pointTriangle, const ES::V12d &x, const ES::V12d &dx, double step, int samples)
+{
+  double smallest = std::numeric_limits<double>::infinity();
+  for (int i = 0; i <= samples; ++i) {
+    const ES::V12d at = x + (step * i / samples) * dx;
+    smallest = std::min(smallest, pointTriangle ?
+        distance::computePTSqDist(at.segment<3>(0), at.segment<3>(3), at.segment<3>(6), at.segment<3>(9)) :
+        distance::computeEESqDist(at.segment<3>(0), at.segment<3>(3), at.segment<3>(6), at.segment<3>(9)));
+  }
+  return smallest;
+}
+}  // namespace
+
+TEST(IPCGeometryGTest, CCDCertifiesSlidingContactAtTinyGapsInFewSteps)
+{
+  // Primitives sliding past each other at a gap far below their motion.
+  // Speed-bound advancement gains about gap/motion per step, so these queries
+  // used to take up to a million steps, over a second each, and stop near
+  // 1e-6.
+  const ES::V3d origin(0.3, 0.7, 1.1);
+  const auto start = std::chrono::steady_clock::now();
+  for (double gap : { 1e-12, 3e-12, 1e-9 }) {
+    for (double motion : { 1e-3, 1.0 }) {
+      for (bool pointTriangle : { true, false }) {
+        ES::V12d x;
+        if (pointTriangle)
+          x << origin + ES::V3d(-motion / 2, 0.1, gap), origin + ES::V3d(-4, -4, 0), origin + ES::V3d(4, -4, 0),
+            origin + ES::V3d(0, 4, 0);
+        else
+          x << origin + ES::V3d(-1, 0, gap), origin + ES::V3d(1, 0, gap), origin + ES::V3d(0, -1, 0),
+            origin + ES::V3d(0, 1, 0);
+        const int moving = pointTriangle ? 1 : 2;
+        const ES::V3d slide(0.2 * motion, motion, 0);
+        SCOPED_TRACE(testing::Message() << (pointTriangle ? "point-triangle" : "edge-edge") << " gap " << gap
+                                        << " motion " << motion);
+
+        // Sliding that closes the gap at t = 0.5: the step keeps a tenth of it.
+        ES::V12d closing = ES::V12d::Zero();
+        for (int i = 0; i < moving; ++i)
+          closing.segment<3>(3 * i) = slide + ES::V3d(0, 0, -2 * gap);
+        const double step = ccdStep(pointTriangle, x, closing);
+        EXPECT_GT(step, 0.4);
+        EXPECT_LT(step, 0.4501);
+        EXPECT_GT(sampledSqDistance(pointTriangle, x, closing, step, 1000), 0.0);
+
+        // Rotating rigidly while sliding, or translating far while sliding,
+        // never closes the gap.
+        const Eigen::Matrix3d rotation = Eigen::AngleAxisd(motion / 4, ES::V3d::UnitX()).toRotationMatrix();
+        ES::V12d rotating, translating;
+        for (int i = 0; i < 4; ++i) {
+          rotating.segment<3>(3 * i) = (rotation - Eigen::Matrix3d::Identity()) * (x.segment<3>(3 * i) - origin) +
+            (i < moving ? ES::V3d(rotation * slide) : ES::V3d::Zero());
+          translating.segment<3>(3 * i) = 5 * motion * ES::V3d(0.3, -0.5, 0.8) + (i < moving ? slide : ES::V3d::Zero());
+        }
+        EXPECT_DOUBLE_EQ(ccdStep(pointTriangle, x, rotating), 1.0);
+        EXPECT_DOUBLE_EQ(ccdStep(pointTriangle, x, translating), 1.0);
+      }
+    }
+  }
+  // All 36 queries together now take milliseconds.
+  EXPECT_LT(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), 2.0);
+}
+
+TEST(IPCGeometryGTest, CCDCertifiesCloseNearMissesInFull)
+{
+  // A vertex or edge passing just outside a feature turns the closest
+  // direction quickly. The initial gap's reserve ran out next to the feature,
+  // which stopped the step at 0.45 although the whole motion is clear.
+  const ES::V3d zero = ES::V3d::Zero();
+  const ES::V3d t0(0, 0, 0), t1(1, 0, 0), t2(0.5, 1, 0);
+  const ES::V3d pointMotion(0.2, 0, 1.2), edgeMotion(0, 0.1, 1.2);
+  for (double delta : { 1e-3, 1e-6, 1e-9 }) {
+    EXPECT_DOUBLE_EQ(ccd::pointTriangleCCD(ES::V3d(0.4, -delta, -0.6), t0, t1, t2, pointMotion, zero, zero, zero), 1.0);
+    EXPECT_DOUBLE_EQ(ccd::edgeEdgeCCD(ES::V3d(-delta, -0.5, -0.6), ES::V3d(-delta, 0.5, -0.6), t0, t1,
+      edgeMotion, edgeMotion, zero, zero), 1.0);
+    // Passing just inside instead hits the feature at t = 0.5.
+    const double pointStep = ccd::pointTriangleCCD(ES::V3d(0.4, delta, -0.6), t0, t1, t2, pointMotion, zero, zero, zero);
+    EXPECT_GT(pointStep, 0.4);
+    EXPECT_LT(pointStep, 0.5);
+    const double edgeStep = ccd::edgeEdgeCCD(ES::V3d(delta, -0.5, -0.6), ES::V3d(delta, 0.5, -0.6), t0, t1,
+      edgeMotion, edgeMotion, zero, zero);
+    EXPECT_GT(edgeStep, 0.4);
+    EXPECT_LT(edgeStep, 0.5);
+  }
+}
+
+TEST(IPCGeometryGTest, CCDCertifiesTinyGapPointLeavingTriangleVertex)
+{
+  // A point 2.7e-12 from a triangle vertex leaves across an edge while
+  // dropping below the triangle plane. The closest-edge residual separates
+  // it, but computed from the far endpoint it kept enough rounding along the
+  // edge to tilt past that endpoint.
+  ES::V12d x, dx;
+  x << -0.09512316079822386, -0.88728349637228432, 0.20846734332380173,
+    -0.0044986548791277952, 0.015287159462249806, 0.13827160737636796,
+    -0.095123160795569095, -0.88728349637251036, 0.20846734332432257,
+    -0.16171124844500145, -0.41466392922934459, 0.75297887327259994;
+  dx << 0.0040041528546719473, 0.1300542776505226, -0.038077346857615803, 0, 0, 0,
+    -0.015502332022937049, 0.0012521473421833894, -0.0058834376717388824,
+    -0.0034004344449866612, -0.0016509995862169064, -0.0020394491995887358;
+  EXPECT_DOUBLE_EQ(ccdStep(true, x, dx), 1.0);
+}
+
+TEST(IPCGeometryGTest, CCDRandomSlidingStepsKeepPrimitivesApart)
+{
+  // Randomly oriented sliding pairs at small gaps, approaching or receding,
+  // some rotating together: no sampled configuration up to the step touches.
+  std::mt19937_64 random(7);
+  auto uniform = [&](double a, double b) {
+    return std::uniform_real_distribution<double>(a, b)(random);
+  };
+  for (int query = 0; query < 200; ++query) {
+    const bool pointTriangle = query % 2 == 0;
+    const double gap = std::pow(10.0, uniform(-10, -4)), motion = std::pow(10.0, uniform(-3, 0));
+    ES::V12d local;
+    if (pointTriangle)
+      local << uniform(0.1, 0.4), uniform(0.1, 0.4), gap, 0, 0, 0, 1, 0, 0, 0, 1, 0;
+    else
+      local << -1, uniform(-0.5, 0.5), gap, 1, uniform(-0.5, 0.5), gap, uniform(-0.5, 0.5), -1, 0, uniform(-0.5, 0.5), 1, 0;
+    const ES::V3d slide = motion * ES::V3d(uniform(-1, 1), uniform(-1, 1), 0) + ES::V3d(0, 0, gap * uniform(-3, 1));
+    const Eigen::Matrix3d turn = Eigen::AngleAxisd(query % 3 == 0 ? motion / 4 : 0, ES::V3d(uniform(-1, 1), uniform(-1, 1), 1).normalized())
+                                   .toRotationMatrix();
+    const Eigen::Matrix3d frame = Eigen::Quaterniond(uniform(-1, 1), uniform(-1, 1), uniform(-1, 1), uniform(-1, 1))
+                                    .normalized()
+                                    .toRotationMatrix();
+    const ES::V3d offset(uniform(-2, 2), uniform(-2, 2), uniform(-2, 2));
+    ES::V12d x, dx;
+    for (int i = 0; i < 4; ++i) {
+      const ES::V3d from = local.segment<3>(3 * i);
+      const ES::V3d to = turn * (from + (i < (pointTriangle ? 1 : 2) ? slide : ES::V3d::Zero()));
+      x.segment<3>(3 * i) = offset + frame * from;
+      dx.segment<3>(3 * i) = frame * (to - from);
+    }
+    const double step = ccdStep(pointTriangle, x, dx);
+    EXPECT_GT(step, 0.0) << "query " << query;
+    EXPECT_GT(sampledSqDistance(pointTriangle, x, dx, step, 1000), 0.0) << "query " << query;
   }
 }
 
