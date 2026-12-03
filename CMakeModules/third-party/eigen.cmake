@@ -51,3 +51,20 @@ if(TARGET MKL::MKL)
 endif()
 
 target_compile_definitions(${REAL_TGT} INTERFACE EIGEN_MAX_ALIGN_BYTES=32)
+
+# Eigen's memory layout depends on the instruction set a file is compiled for:
+# the alignment of fixed-size types (and so the size of any struct holding one)
+# and of heap allocations follows EIGEN_IDEAL_MAX_ALIGN_BYTES. libpgo is built
+# for the host CPU (see compilation_flag), so every file that uses Eigen must
+# be too, including tests and dependencies such as Ceres. Otherwise objects
+# pass between files that disagree on their layout; with Eigen 5, sparse
+# matrices then abort in realloc. Attach the architecture flags to Eigen.
+add_flag_poxis(${REAL_TGT} INTERFACE -march=native)
+
+if(HAVE_AVX512_EXTENSIONS)
+  add_flag(${REAL_TGT} MSVC All INTERFACE /arch:AVX512)
+elseif(HAVE_AVX2_EXTENSIONS)
+  add_flag(${REAL_TGT} MSVC All INTERFACE /arch:AVX2)
+elseif(HAVE_AVX_EXTENSIONS)
+  add_flag(${REAL_TGT} MSVC All INTERFACE /arch:AVX)
+endif()
