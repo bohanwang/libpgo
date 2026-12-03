@@ -1137,6 +1137,26 @@ TEST(RunSimCliGTest, SingleStepRunAppliesTheFullMovementWithoutNaN)
   EXPECT_LT(readState(statePath)(1, 0), 0.0);
 }
 
+TEST(RunSimCliGTest, DuplicateFixedVertexIDsAreAttachedOnceWithAWarning)
+{
+  const fs::path binary = runSimBinaryPath();
+  if (binary.empty())
+    GTEST_SKIP() << "PGO_TEST_RUN_SIM_BIN is not defined for this test target.";
+  ASSERT_TRUE(fs::exists(binary));
+
+  ScopedTempDir tempDir;
+  const fs::path outputDir = tempDir.path() / "out";
+  const fs::path fixedFile = tempDir.path() / "fixed.txt";
+  const fs::path configPath = tempDir.path() / "duplicates.json";
+  writeTextFile(fixedFile, "0\n5\n0\n");
+  writeTextFile(configPath, makeRunSimBoxConfig(outputDir, 1, 0.0, fixedFile, { 0.0, -0.02, 0.0 }).dump(2));
+  ASSERT_EQ(exitCodeOf(runCommand(shellExecutable(binary) + " --log " + quotePath(configPath))), 0);
+
+  pgo::VolumetricMeshes::TetMesh tetMesh(kTetBoxVegPath);
+  expectFiniteState(outputDir / "deform0000.u", tetMesh.getNumVertices() * 3);
+  EXPECT_NE(readTextFile(tempDir.path() / "duplicates.log").find("lists vertex IDs more than once"), std::string::npos);
+}
+
 // restart-from-u=true resumes from the latest deformNNNN.u in the output
 // directory; the default starts at frame 0 and overwrites saved frames.
 TEST(RunSimCliGTest, FollowsRestartFromU)

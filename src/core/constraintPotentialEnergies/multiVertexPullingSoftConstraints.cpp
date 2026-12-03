@@ -10,7 +10,9 @@ copyright to USC, MIT
 #include <tbb/parallel_for.h>
 #include <tbb/parallel_reduce.h>
 
+#include <algorithm>
 #include <iostream>
+#include <numeric>
 
 using namespace pgo::ConstraintPotentialEnergies;
 
@@ -45,6 +47,17 @@ MultipleVertexPulling::MultipleVertexPulling(const EigenSupport::SpMatD &Koff, c
   }
 
   masks.setOnes(vertexIndices.size() * 3);
+
+  entriesByVertex.resize(vertexIndices.size());
+  std::iota(entriesByVertex.begin(), entriesByVertex.end(), 0);
+  std::stable_sort(entriesByVertex.begin(), entriesByVertex.end(),
+    [this](int a, int b) { return vertexIndices[a] < vertexIndices[b]; });
+  vertexGroupStart.clear();
+  for (int k = 0; k < (int)entriesByVertex.size(); k++) {
+    if (k == 0 || vertexIndices[entriesByVertex[k]] != vertexIndices[entriesByVertex[k - 1]])
+      vertexGroupStart.push_back(k);
+  }
+  vertexGroupStart.push_back((int)entriesByVertex.size());
 }
 
 void MultipleVertexPulling::setCoeff(const double *v)
@@ -96,9 +109,7 @@ void MultipleVertexPulling::gradient(ES::ConstRefVecXd u, ES::RefVecXd grad) con
   grad.setZero();
 
   // for (size_t i = 0; i < vertexIndices.size(); i++) {
-  auto computeGradientForVertex = [&](size_t i) {
-    int vtx = vertexIndices[i];
-
+  auto computeGradientForEntry = [&](size_t i) -> ES::V3d {
     ES::V3d p;
     if (isDisp) {
       p = u.segment<3>(vertexIndices[i] * 3) + restpAll.segment<3>(vertexIndices[i] * 3);
@@ -113,14 +124,18 @@ void MultipleVertexPulling::gradient(ES::ConstRefVecXd u, ES::RefVecXd grad) con
     // E = 1/2  (W(p - pbar))^2
     // dE/dp = W^2 (p - pbar)
 
-    grad.segment<3>(vtx * 3) = diff;
-    grad.segment<3>(vtx * 3) *= coeffs[i];
+    return diff * coeffs[i];
   };
 
-  tbb::parallel_for(tbb::blocked_range<size_t>(0, vertexIndices.size()),
+  // One task per vertex, so entries pulling the same vertex are summed
+  // without two tasks writing the same gradient entries.
+  tbb::parallel_for(tbb::blocked_range<size_t>(0, vertexGroupStart.size() - 1),
     [&](const tbb::blocked_range<size_t> &r) {
-      for (size_t i = r.begin(); i != r.end(); ++i) {
-        computeGradientForVertex(i);
+      for (size_t g = r.begin(); g != r.end(); ++g) {
+        ES::V3d sum = ES::V3d::Zero();
+        for (int k = vertexGroupStart[g]; k < vertexGroupStart[g + 1]; ++k)
+          sum += computeGradientForEntry(entriesByVertex[k]);
+        grad.segment<3>(vertexIndices[entriesByVertex[vertexGroupStart[g]]] * 3) = sum;
       }
     });
 
@@ -131,19 +146,21 @@ void MultipleVertexPulling::hessian(ES::ConstRefVecXd, ES::SpMatD &hess) const
 {
   memset(hess.valuePtr(), 0, sizeof(double) * hess.nonZeros());
 
-  // for (size_t vi = 0; vi < vertexIndices.size(); vi++) {
-  auto computeHessianForVertex = [&](size_t vi) {
-    ES::V3d w = masks.segment<3>(vi * 3).cwiseProduct(masks.segment<3>(vi * 3));
-
-    for (int i = 0; i < 3; i++) {
-      hess.valuePtr()[KIndices[vi](i, i)] = w[i] * coeffs[vi] * coeffAll;
-    }
-  };
-
-  tbb::parallel_for(tbb::blocked_range<size_t>(0, vertexIndices.size()),
+  // One task per vertex: entries pulling the same vertex share its diagonal
+  // Hessian entries and are summed.
+  tbb::parallel_for(tbb::blocked_range<size_t>(0, vertexGroupStart.size() - 1),
     [&](const tbb::blocked_range<size_t> &r) {
-      for (size_t vi = r.begin(); vi != r.end(); ++vi) {
-        computeHessianForVertex(vi);
+      for (size_t g = r.begin(); g != r.end(); ++g) {
+        ES::V3d w = ES::V3d::Zero();
+        for (int k = vertexGroupStart[g]; k < vertexGroupStart[g + 1]; ++k) {
+          const int vi = entriesByVertex[k];
+          w += masks.segment<3>(vi * 3).cwiseProduct(masks.segment<3>(vi * 3)) * coeffs[vi];
+        }
+
+        const int firstEntry = entriesByVertex[vertexGroupStart[g]];
+        for (int i = 0; i < 3; i++) {
+          hess.valuePtr()[KIndices[firstEntry](i, i)] = w[i] * coeffAll;
+        }
       }
     });
 }

@@ -26,6 +26,7 @@
 #include <cstdint>
 #include <functional>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <numeric>
@@ -232,6 +233,12 @@ void buildPullingConstraints(const pgo::ConfigFileJSON &jconfig, const std::vect
       throw std::runtime_error("Failed to read fixed vertex file: " + filename);
     }
     std::sort(fixedVertices.begin(), fixedVertices.end());
+    // A vertex listed twice would be attached with twice the stiffness.
+    if (const auto duplicates = std::unique(fixedVertices.begin(), fixedVertices.end()); duplicates != fixedVertices.end()) {
+      SPDLOG_LOGGER_WARN(Logging::lgr(), "Fixed vertex file {} lists vertex IDs more than once ({} repeated entries); each vertex is attached once.",
+        filename, std::distance(duplicates, fixedVertices.end()));
+      fixedVertices.erase(duplicates, fixedVertices.end());
+    }
     if (!fixedVertices.empty() && (fixedVertices.front() < 0 || fixedVertices.back() >= numSimulationVertices)) {
       throwConfigError("Fixed vertex file " + filename + " has vertex IDs outside [0, " +
         std::to_string(numSimulationVertices) + ").");

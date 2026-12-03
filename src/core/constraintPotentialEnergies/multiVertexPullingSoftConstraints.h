@@ -39,6 +39,13 @@ protected:
   EigenSupport::VXd coeffs, masks;
   std::vector<int> vertexIndices;
 
+  // The entries grouped by vertex: entries entriesByVertex[vertexGroupStart[g]]
+  // to entriesByVertex[vertexGroupStart[g + 1] - 1] pull the same vertex. A
+  // vertex listed more than once gets the sum of its entries' gradients and
+  // Hessians, as func() sums their energies.
+  std::vector<int> entriesByVertex;
+  std::vector<int> vertexGroupStart;
+
   int isDisp;
 };
 }  // namespace ConstraintPotentialEnergies

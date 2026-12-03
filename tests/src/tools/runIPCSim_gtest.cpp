@@ -1322,6 +1322,18 @@ TEST(RunIPCSimSetupGTest, FixedVertexEntriesAreValidated)
     config.handle()["fixed-vertices"][0]["filename"] = outOfRange.string();
     EXPECT_THROW(pgo::RunIPCSim::buildVolumeIpcSimulation(config), std::invalid_argument);
   }
+
+  {
+    // A vertex listed twice is attached once.
+    const fs::path duplicates = tempDir.path() / "duplicate-fixed.txt";
+    writeTextFile(duplicates, "3\n0\n3\n");
+    pgo::ConfigFileJSON config;
+    ASSERT_TRUE(config.open(configPath.string().c_str()));
+    config.handle()["fixed-vertices"][0]["filename"] = duplicates.string();
+    const auto context = pgo::RunIPCSim::buildVolumeIpcSimulation(config);
+    ASSERT_EQ(context.pullingTargets.size(), 1u);
+    EXPECT_EQ(context.pullingTargets[0].size(), 6);
+  }
 }
 
 TEST(RunIPCSimSetupGTest, SurfaceVerticesAtTetVerticesEmbedAsExactSelectors)
