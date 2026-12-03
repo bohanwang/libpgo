@@ -253,7 +253,10 @@ public:
   int getClosestTet(const TetMeshRef tetMesh, const Vec3d &queryPosition) const;
   int getClosestTet(const TetMeshRef tetMesh, const Vec3d &queryPosition, std::vector<std::tuple<double, double, int>> &nodeStack) const;
 
-  void setElementFlags(int count, const int *flags) { elementFlags.assign(flags, flags + count); }
+  // Flags set before a build choose the tets the tree holds. Flags set after
+  // a build make getClosestTet skip the tets whose flag is 0. Flags whose
+  // count differs from the mesh's number of tets are ignored.
+  void setElementFlags(int count, const int *flags);
 
   // if queryPosition is inside the leaf bounding box, get the closest tet to queryPosition
   // otherwise, return -1
@@ -262,9 +265,13 @@ public:
   void clear();
 
 protected:
+  // whether getClosestTet must skip tets: some flag set after the build is 0
+  bool skipsTets() const { return hasDisabledTets && elementFlags.size() == static_cast<size_t>(numTets); }
+
   int numVertices = 0, numTets = 0;
   std::vector<BoundingBox> tetBBs;
   std::vector<int> elementFlags;
+  bool hasDisabledTets = false;
 };
 
 }  // namespace Mesh

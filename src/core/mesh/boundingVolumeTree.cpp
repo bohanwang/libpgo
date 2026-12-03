@@ -974,6 +974,12 @@ static std::vector<int> getFlaggedTets(const std::vector<int> &elementFlags, int
   return tetIDs;
 }
 
+void TetMeshBVTree::setElementFlags(int count, const int *flags)
+{
+  elementFlags.assign(flags, flags + count);
+  hasDisabledTets = std::find(elementFlags.begin(), elementFlags.end(), 0) != elementFlags.end();
+}
+
 void TetMeshBVTree::clear()
 {
   nodes.clear();
@@ -1023,7 +1029,9 @@ void TetMeshBVTree::buildByInertiaPartition(const TetMeshRef tetMesh, int maxDep
 
   buildFromRoot(subdivide, maxDepth, maxNumTetsPerNode);
 
+  // the tree holds only the flagged tets, so every tet in it may be returned
   elementFlags.assign(tetMesh.numTets(), 1);
+  hasDisabledTets = false;
 }
 
 void TetMeshBVTree::buildExactOctree(const TetMeshRef tetMesh, int maxDepth, int maxNumTetsPerNode)
@@ -1056,6 +1064,7 @@ void TetMeshBVTree::buildExactOctree(const TetMeshRef tetMesh, int maxDepth, int
 
   // the tree holds only the flagged tets, so every tet in it may be returned
   elementFlags.assign(tetMesh.numTets(), 1);
+  hasDisabledTets = false;
 }
 
 int TetMeshBVTree::getClosestTet(const TetMeshRef tetMesh, const Vec3d &queryPosition) const
@@ -1065,12 +1074,15 @@ int TetMeshBVTree::getClosestTet(const TetMeshRef tetMesh, const Vec3d &queryPos
 
   int closestTetID = -1;
 
+  // A node's farthest point bounds the answer only if the node holds a tet
+  // that may be returned; with tets disabled after the build it may hold none.
+  const bool skipTets = skipsTets();
   auto toBB = [&](const BoundingBox &bb) -> std::pair<double, double> {
-    return { bb.distanceToPoint2(queryPosition) * (1 - eps), bb.furthestDistanceToPoint2(queryPosition) * (1 + eps) };
+    return { bb.distanceToPoint2(queryPosition) * (1 - eps), skipTets ? DBL_MAX : bb.furthestDistanceToPoint2(queryPosition) * (1 + eps) };
   };
 
   auto toElement = [&](int tetID, double minDistance) -> double {
-    if (elementFlags[tetID] == 0) {
+    if (skipTets && elementFlags[tetID] == 0) {
       return 1e300;
     }
 
@@ -1094,12 +1106,15 @@ int TetMeshBVTree::getClosestTet(const TetMeshRef tetMesh, const Vec3d &queryPos
 
   int closestTetID = -1;
 
+  // A node's farthest point bounds the answer only if the node holds a tet
+  // that may be returned; with tets disabled after the build it may hold none.
+  const bool skipTets = skipsTets();
   auto toBB = [&](const BoundingBox &bb) -> std::pair<double, double> {
-    return { bb.distanceToPoint2(queryPosition) * (1 - eps), bb.furthestDistanceToPoint2(queryPosition) * (1 + eps) };
+    return { bb.distanceToPoint2(queryPosition) * (1 - eps), skipTets ? DBL_MAX : bb.furthestDistanceToPoint2(queryPosition) * (1 + eps) };
   };
 
   auto toElement = [&](int tetID, double minDistance) -> double {
-    if (elementFlags[tetID] == 0) {
+    if (skipTets && elementFlags[tetID] == 0) {
       return 1e300;
     }
 

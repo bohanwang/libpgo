@@ -508,6 +508,46 @@ TEST(MeshGTest, ClosestTetQueryHonorsElementFlagsForEitherBuild)
   }
 }
 
+TEST(MeshGTest, ClosestTetQueryHonorsElementFlagsSetAfterTheBuild)
+{
+  const pgo::Mesh::TetMeshGeo mesh = makeKuhnGrid(3, true);
+  const int numTets = mesh.numTets();
+
+  // every third tet, and a single tet in a corner of the grid
+  std::vector<int> everyThird(numTets), oneCorner(numTets, 0);
+  for (int e = 0; e < numTets; e++)
+    everyThird[e] = (e % 3 == 0);
+  oneCorner[0] = 1;
+
+  for (bool exactOctree : { false, true }) {
+    for (const std::vector<int> *flags : { &everyThird, &oneCorner }) {
+      SCOPED_TRACE(std::string(exactOctree ? "exact octree" : "inertia partition") + (flags == &oneCorner ? ", one tet" : ", every third tet"));
+      // the tree holds every tet; the flags only arrive afterwards
+      pgo::Mesh::TetMeshBVTree tree;
+      if (exactOctree)
+        tree.buildExactOctree(mesh.ref());
+      else
+        tree.buildByInertiaPartition(mesh.ref());
+      tree.setElementFlags(numTets, flags->data());
+
+      int wrong = 0, total = 0;
+      for (const Vec3d &q : makeQueryLattice(Vec3d(-1, -1, -1), Vec3d(4, 4, 4), 11)) {
+        double best = std::numeric_limits<double>::infinity();
+        for (int e = 0; e < numTets; e++)
+          if ((*flags)[e])
+            best = std::min(best, referenceSquaredDistanceToTet(q, mesh.pos(e, 0), mesh.pos(e, 1), mesh.pos(e, 2), mesh.pos(e, 3)));
+        const int e = tree.getClosestTet(mesh.ref(), q);
+        ASSERT_GE(e, 0) << "q = " << q.transpose();
+        ASSERT_LT(e, numTets);
+        if (!(*flags)[e] || referenceSquaredDistanceToTet(q, mesh.pos(e, 0), mesh.pos(e, 1), mesh.pos(e, 2), mesh.pos(e, 3)) > best + 1e-12)
+          wrong++;
+        total++;
+      }
+      EXPECT_EQ(wrong, 0) << "out of " << total;
+    }
+  }
+}
+
 TEST(MeshGTest, RemoveIdenticalVerticesMergesEveryDuplicate)
 {
   const std::vector<Vec3d> vertices = {
