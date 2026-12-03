@@ -1223,7 +1223,12 @@ int VolumetricMesh::saveToAscii(const char *filename, elementType elementType_) 
     fprintf(fout, "\n");
   }
 
-  fclose(fout);
+  // buffered data is written out at fclose, so a full disk may only show up there
+  const bool writeFailed = ferror(fout) != 0;
+  if (fclose(fout) != 0 || writeFailed) {
+    printf("Error: could not write to %s.\n", filename);
+    return 1;
+  }
   return 0;
 }
 
@@ -1245,7 +1250,11 @@ int VolumetricMesh::saveToBinary(const char *filename, unsigned int *bytesWritte
     return 1;
   }
   int code = saveToBinary(fout, bytesWritten, elementType_);
-  fclose(fout);
+  // buffered data is written out at fclose, so a full disk may only show up there
+  if (fclose(fout) != 0 && code == 0) {
+    printf("Error: could not write to %s.\n", filename);
+    code = 1;
+  }
   return code;
 }
 

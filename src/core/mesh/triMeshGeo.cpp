@@ -259,8 +259,13 @@ bool saveToAscii(const TriMeshRef &mesh, const std::string &filename)
     fout << "f " << t[0] + 1 << " " << t[1] + 1 << " " << t[2] + 1 << std::endl;
   }
 
-  std::cout << "Saved mesh (#v: " << mesh.numVertices() << ", #t: " << mesh.numTriangles() << ") to " << filename << "." << std::endl;
+  // a failed write or close (e.g., a full disk) leaves the stream failed
   fout.close();
+  if (!fout) {
+    std::cout << "Error: could not write to file " << filename << "." << std::endl;
+    return false;
+  }
+  std::cout << "Saved mesh (#v: " << mesh.numVertices() << ", #t: " << mesh.numTriangles() << ") to " << filename << "." << std::endl;
   return true;
 }
 

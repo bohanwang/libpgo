@@ -627,6 +627,31 @@ TEST(MeshGTest, BinaryObjSaveReportsWriteErrors)
   std::filesystem::remove_all(dir);
 }
 
+TEST(MeshGTest, AsciiObjSaveReportsWriteErrors)
+{
+  const TriMeshGeo mesh = makeUnitSquareMesh();
+  const std::filesystem::path dir = std::filesystem::temp_directory_path() /
+    ("libpgo-mesh-gtest-obj-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  std::filesystem::create_directories(dir);
+
+  const std::filesystem::path good = dir / "good.obj";
+  ASSERT_TRUE(mesh.save(good.string()));
+  TriMeshGeo loaded;
+  ASSERT_TRUE(loaded.load(good.string()));
+  EXPECT_EQ(loaded.numVertices(), mesh.numVertices());
+  EXPECT_EQ(loaded.numTriangles(), mesh.numTriangles());
+
+  EXPECT_FALSE(mesh.save((dir / "missing" / "bad.obj").string()));
+
+  // a device that accepts the open but fails every write
+  if (std::filesystem::exists("/dev/full")) {
+    const std::filesystem::path full = dir / "full.obj";
+    std::filesystem::create_symlink("/dev/full", full);
+    EXPECT_FALSE(mesh.save(full.string()));
+  }
+  std::filesystem::remove_all(dir);
+}
+
 TEST(MeshGTest, BoxInertiaTensorMatchesTheClosedForm)
 {
   using pgo::Mesh::getBoxInertiaTensorAroundCOM;

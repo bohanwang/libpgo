@@ -111,6 +111,27 @@ TEST(VolumetricMeshGTest, MooneyRivlinMaterialSurvivesAnAsciiRoundTrip)
   EXPECT_DOUBLE_EQ(reloaded->getv1(), 0.4);
 }
 
+TEST(VolumetricMeshGTest, SavesReportWriteErrors)
+{
+  ScopedTempDir tempDir;
+  TetMesh mesh(Vec3d(0, 0, 0), Vec3d(1, 0, 0), Vec3d(0, 1, 0), Vec3d(0, 0, 1));
+  ASSERT_EQ(mesh.saveToAscii((tempDir.path() / "good.veg").string().c_str()), 0);
+  ASSERT_EQ(mesh.saveToBinary((tempDir.path() / "good.vegb").string().c_str()), 0);
+  EXPECT_NE(mesh.saveToAscii((tempDir.path() / "missing" / "bad.veg").string().c_str()), 0);
+
+  // a device that accepts the open but fails every write; a mesh this small
+  // fits in the stdio buffer, so the failure only shows when the file is closed
+  if (!fs::exists("/dev/full"))
+    GTEST_SKIP() << "no /dev/full";
+  for (const char *name : { "full.veg", "full.vegb" }) {
+    const fs::path full = tempDir.path() / name;
+    fs::create_symlink("/dev/full", full);
+  }
+  EXPECT_NE(mesh.saveToAscii((tempDir.path() / "full.veg").string().c_str()), 0);
+  EXPECT_NE(mesh.saveToBinary((tempDir.path() / "full.vegb").string().c_str()), 0);
+  EXPECT_NE(mesh.save((tempDir.path() / "full.veg").string().c_str()), 0);
+}
+
 TEST(VolumetricMeshGTest, MaterialLinesWithMissingFieldsAreRejected)
 {
   ScopedTempDir tempDir;
