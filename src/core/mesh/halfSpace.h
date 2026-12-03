@@ -40,15 +40,15 @@ namespace Mesh
 class HalfSpace
 {
 public:
-  // HalfSpace satisfying: dot(normal, X) + d > 0, normal pointing outward
+  // HalfSpace of the points X with dot(normal, X) + d <= 0; normal points outward
   // normalization of normal is not needed
   inline HalfSpace(const Vec3d &normal, double d);
-  // HalfSpace on the positive side of triangle(a,b,c)
+  // HalfSpace on the negative side of triangle(a,b,c), behind its normal
   // normal = cross(b-a, c-a), d = - dot(a, normal)
   inline HalfSpace(const Vec3d &a, const Vec3d &b, const Vec3d &c);
 
   // check a point is in this half space or not
-  // return +1 for outside, 0 for on the boundary, -1 for inside
+  // return +1 for outside (dot(normal, p) + d > 0), 0 for on the boundary, -1 for inside
   inline int outside(const Vec3d &p) const;
 
   // return true if bb intersect or touch the half space
