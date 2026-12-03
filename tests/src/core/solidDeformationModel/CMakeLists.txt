@@ -25,3 +25,13 @@ target_compile_definitions(deformationModelEnergyMaxStep_gtest PRIVATE
   LIBPGO_TEST_SHELL_OBJ="${CMAKE_SOURCE_DIR}/examples/shell/shell.obj")
 set_property(TARGET deformationModelEnergyMaxStep_gtest PROPERTY FOLDER "tests/gtest")
 gtest_discover_tests(deformationModelEnergyMaxStep_gtest)
+
+add_executable(shellMeshTopology_gtest shellMeshTopology_gtest.cpp)
+target_link_libraries(shellMeshTopology_gtest PRIVATE GTest::gtest_main solidDeformationModel mesh)
+set_property(TARGET shellMeshTopology_gtest PROPERTY FOLDER "tests/gtest")
+gtest_discover_tests(shellMeshTopology_gtest)
+
+add_executable(deformationModelEnergyOffset_gtest deformationModelEnergyOffset_gtest.cpp)
+target_link_libraries(deformationModelEnergyOffset_gtest PRIVATE GTest::gtest_main solidDeformationModel nonlinearOptimization)
+set_property(TARGET deformationModelEnergyOffset_gtest PROPERTY FOLDER "tests/gtest")
+gtest_discover_tests(deformationModelEnergyOffset_gtest)

@@ -16,6 +16,10 @@ copyright to USC,MIT,NUS
 #include <vector>
 #include <cstring>
 #include <numeric>
+#include <algorithm>
+#include <stdexcept>
+#include <string>
+#include <unordered_map>
 
 namespace pgo
 {
@@ -39,6 +43,70 @@ public:
 
   SimulationMeshType meshType;
 };
+
+namespace
+{
+// Shell element stencils: each triangle's three vertices, then for each edge
+// (j, j + 1) the vertex opposite it in the neighboring triangle, or -1 on a
+// boundary. Triangles are matched by undirected edges, so inconsistently
+// oriented faces are accepted. When more than two triangles share an edge,
+// each triangle takes the neighbor that continues it most flatly in the rest
+// shape. Manifold, consistently oriented meshes get the same stencils as
+// Mesh::TriMeshNeighbor.
+std::vector<int> shellStencils(const Mesh::TriMeshGeo &mesh)
+{
+  const int numTriangles = mesh.numTriangles();
+  auto key = [](int a, int b) {
+    return (static_cast<unsigned long long>(std::min(a, b)) << 32) | static_cast<unsigned int>(std::max(a, b));
+  };
+  std::unordered_map<unsigned long long, std::vector<int>> edgeTriangles;
+  edgeTriangles.reserve(static_cast<std::size_t>(3 * numTriangles));
+  for (int t = 0; t < numTriangles; t++) {
+    const Vec3i tri = mesh.tri(t);
+    if (tri[0] == tri[1] || tri[1] == tri[2] || tri[2] == tri[0])
+      throw std::invalid_argument("Shell triangle " + std::to_string(t) + " repeats a vertex.");
+    for (int j = 0; j < 3; j++)
+      edgeTriangles[key(tri[j], tri[(j + 1) % 3])].push_back(t);
+  }
+
+  std::vector<int> stencils;
+  stencils.reserve(static_cast<std::size_t>(6 * numTriangles));
+  for (int t = 0; t < numTriangles; t++) {
+    const Vec3i tri = mesh.tri(t);
+    for (int j = 0; j < 3; j++)
+      stencils.push_back(tri[j]);
+
+    for (int j = 0; j < 3; j++) {
+      const int e0 = tri[j], e1 = tri[(j + 1) % 3];
+      const std::vector<int> &shared = edgeTriangles[key(e0, e1)];
+      // Pick the candidate whose direction away from the edge is closest to
+      // the reverse of this triangle's (the flattest dihedral).
+      const ES::V3d a = mesh.pos(e0), b = mesh.pos(e1), axis = (b - a).normalized();
+      auto away = [&](int vertex) {
+        const ES::V3d d = mesh.pos(vertex) - a;
+        const ES::V3d perpendicular = d - d.dot(axis) * axis;
+        const double length = perpendicular.norm();
+        return length > 0 ? ES::V3d(perpendicular / length) : ES::V3d(0, 0, 0);
+      };
+      const ES::V3d own = away(tri[(j + 2) % 3]);
+      int best = -1;
+      double bestCosine = 2.0;
+      for (int other : shared) {
+        if (other == t)
+          continue;
+        const int opposite = Mesh::getTriangleVertexOppositeEdge(mesh.tri(other), e0, e1);
+        const double cosine = own.dot(away(opposite));
+        if (best < 0 || cosine < bestCosine) {
+          best = opposite;
+          bestCosine = cosine;
+        }
+      }
+      stencils.push_back(best);
+    }
+  }
+  return stencils;
+}
+}  // namespace
 
 }  // namespace SolidDeformationModel
 }  // namespace pgo
@@ -271,30 +339,7 @@ SimulationMesh *pgo::SolidDeformationModel::loadShellMesh(const Mesh::TriMeshGeo
     vertices.push_back(triMeshGeo.pos(i)[2]);
   }
 
-  std::vector<int> elementVertexIndices;
-  Mesh::TriMeshNeighbor triNeighbor(triMeshGeo);
-  for (int i = 0; i < triMeshGeo.numTriangles(); i++) {
-    Vec3i triangle = triMeshGeo.tri(i);
-    Vec3i neighborList = triNeighbor.getTriangleNeighbors(i);
-
-    for (int j = 0; j < 3; j++) {
-      elementVertexIndices.emplace_back(triangle[j]);
-    }
-
-    for (int j = 0; j < 3; j++) {
-      int e0 = triangle[j];
-      int e1 = triangle[(j + 1) % 3];
-
-      if (neighborList[j] > 0) {
-        Vec3i neighbor = triMeshGeo.tri(neighborList[j]);
-        int neighborIdx = Mesh::getTriangleVertexOppositeEdge(neighbor, e0, e1);
-        elementVertexIndices.emplace_back(neighborIdx);
-      }
-      else {
-        elementVertexIndices.emplace_back(-1);
-      }
-    }
-  }
+  std::vector<int> elementVertexIndices = shellStencils(triMeshGeo);
 
   int numElements = (int)elementVertexIndices.size() / 6;
   std::vector<int> elementMaterialIndices(numElements, 0);
@@ -315,30 +360,7 @@ SimulationMesh *pgo::SolidDeformationModel::loadShellMesh(const Mesh::TriMeshGeo
     vertices.push_back(triMeshGeo.pos(i)[2]);
   }
 
-  std::vector<int> elementVertexIndices;
-  Mesh::TriMeshNeighbor triNeighbor(triMeshGeo);
-  for (int i = 0; i < triMeshGeo.numTriangles(); i++) {
-    Vec3i triangle = triMeshGeo.tri(i);
-    Vec3i neighborList = triNeighbor.getTriangleNeighbors(i);
-
-    for (int j = 0; j < 3; j++) {
-      elementVertexIndices.emplace_back(triangle[j]);
-    }
-
-    for (int j = 0; j < 3; j++) {
-      int e0 = triangle[j];
-      int e1 = triangle[(j + 1) % 3];
-
-      if (neighborList[j] > 0) {
-        Vec3i neighbor = triMeshGeo.tri(neighborList[j]);
-        int neighborIdx = Mesh::getTriangleVertexOppositeEdge(neighbor, e0, e1);
-        elementVertexIndices.emplace_back(neighborIdx);
-      }
-      else {
-        elementVertexIndices.emplace_back(-1);
-      }
-    }
-  }
+  std::vector<int> elementVertexIndices = shellStencils(triMeshGeo);
 
   int numElements = (int)elementVertexIndices.size() / 6;
   std::vector<int> elementMaterialIndices(elementMaterialIndices_, elementMaterialIndices_ + numElements);

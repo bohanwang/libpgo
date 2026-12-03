@@ -1523,7 +1523,7 @@ VolumetricMesh::elementType VolumetricMesh::getElementTypeBinary(const char *fil
   FILE *fin = fopen(filename, "rb");
   if (fin == nullptr) {
     printf("Error in VolumetricMesh::getElementTypeBinary: could not open file %s.\n", filename);
-    exit(0);
+    return INVALID;  // let the caller report it; exit(0) made a missing mesh look like success
   }
 
   elementType elementType_ = getElementType(fin);

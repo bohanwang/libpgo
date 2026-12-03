@@ -148,24 +148,22 @@ void TetMeshDeformationModel::computeF(const double *x, int materialLocationIDs,
 
 DeformationModel::LocalMaxStepResult TetMeshDeformationModel::computeLocalMaxStepSize(const double *x_local, const double *dx_local) const
 {
+  // Work in deformation-gradient units: det(F) = det(Ds) / det(Dm) is 1 at
+  // rest regardless of element size or orientation, so the relative eps and
+  // the root tolerance in findConservativeFeasibleAlpha stay meaningful for
+  // tiny tets, and negatively oriented rest tets are legal.
   double Ds0[9];
   double deltaDs[9];
-  double Dm[9];
-  double restLocal[12];
-
-  for (int i = 0; i < 4; i++) {
-    restLocal[i * 3 + 0] = ind->restX[i][0];
-    restLocal[i * 3 + 1] = ind->restX[i][1];
-    restLocal[i * 3 + 2] = ind->restX[i][2];
-  }
-
   computeDs(x_local, Ds0);
   computeDs(dx_local, deltaDs);
-  computeDm(restLocal, Dm);
 
-  const double detDm = Eigen::Map<const ES::M3d>(Dm).determinant();
-  const double eps = kTetRelativeDetEps * std::abs(detDm);
-  const auto poly = buildDeterminantCubicFromAffineMatrixPath(Ds0, deltaDs, eps);
+  double F0[9];
+  double deltaF[9];
+  (Eigen::Map<ES::M3d>(F0)) = Eigen::Map<const ES::M3d>(Ds0) * ind->restDmInv;
+  (Eigen::Map<ES::M3d>(deltaF)) = Eigen::Map<const ES::M3d>(deltaDs) * ind->restDmInv;
+
+  const double eps = kTetRelativeDetEps;
+  const auto poly = buildDeterminantCubicFromAffineMatrixPath(F0, deltaF, eps);
   const ConservativeFeasibleAlphaResult alphaResult = findConservativeFeasibleAlpha(poly, eps);
 
   LocalMaxStepResult result;

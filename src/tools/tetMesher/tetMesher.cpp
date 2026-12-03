@@ -49,7 +49,10 @@ int main(int argc, char *argv[])
 
     pgo::EigenSupport::MXd V;
     pgo::EigenSupport::MXi T;
-    pgo::TetgenInterface::computeTetMesh(inputMesh, tetgenCommand, V, T);
+    if (pgo::TetgenInterface::computeTetMesh(inputMesh, tetgenCommand, V, T) != 0) {
+      SPDLOG_LOGGER_ERROR(pgo::Logging::lgr(), "Tetrahedralization failed with command '{}'.", tetgenCommand);
+      return 1;
+    }
 
     std::vector<pgo::Vec3d> positions;
     std::vector<pgo::Vec4i> tets;

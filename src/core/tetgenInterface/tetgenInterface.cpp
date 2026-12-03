@@ -90,6 +90,14 @@ int pgo::TetgenInterface::computeVoronoiDiagram(const std::vector<EigenSupport::
 
 int pgo::TetgenInterface::computeTetMesh(const Mesh::TriMeshGeo &mesh, const std::string &switcher, EigenSupport::MXd &vtx, EigenSupport::MXi &tet)
 {
+  // Only linear tetrahedra are supported. Reject 'o2' up front: besides the
+  // ten-node output, TetGen's second-order path reads its high-order table
+  // after freeing it (highorder() deletes it before outelements() runs).
+  if (switcher.find("o2") != std::string::npos) {
+    std::cerr << "Error: second-order (o2) TetGen output is not supported. Remove 'o2' from the switches.\n";
+    return 1;
+  }
+
   // assign vertices;
   tetgenio tin, tout, taddin;
 
@@ -136,6 +144,14 @@ int pgo::TetgenInterface::computeTetMesh(const Mesh::TriMeshGeo &mesh, const std
   }
 
   if (tout.numberoftetrahedra > 0) {
+    // The connectivity below is read with a stride of four nodes per
+    // tetrahedron; refuse anything else (e.g. ten-node second-order output).
+    if (tout.numberofcorners != 4) {
+      std::cerr << "Error: TetGen produced " << tout.numberofcorners
+                << " nodes per tetrahedron; only linear tetrahedra are supported.\n";
+      return 1;
+    }
+
     tet.resize(tout.numberoftetrahedra, 4);
     for (int i = 0; i < tout.numberoftetrahedra; i++) {
       for (int j = 0; j < 4; j++) {
