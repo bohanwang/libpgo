@@ -165,6 +165,35 @@ TEST(PgoCTest, SmoothRSEnergyHessianEntriesMatchFiniteDifferences)
   pgo_destroy_smooth_rs_energy(energy);
   pgo_destroy_tetmeshgeo(tetmesh);
 }
+
+TEST(PgoCTest, SmoothRSEnergyOutlivesItsTetMesh)
+{
+  pgo_init();
+
+  double vertices[] = { 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+  int tets[] = { 0, 1, 2, 3 };
+  auto tetmesh = pgo_create_tetmeshgeo(4, vertices, 1, tets);
+  ASSERT_NE(tetmesh, nullptr);
+  auto energy = pgo_create_smooth_rs_energy(tetmesh, 1.0, 1.0);
+  ASSERT_NE(energy, nullptr);
+
+  double x[12];
+  for (int i = 0; i < 12; i++)
+    x[i] = vertices[i] * 1.1;
+  const double f = pgo_smooth_rs_energy_func(energy, x);
+
+  // the energy used to keep a reference to this mesh; a mesh created right
+  // after the destroy typically reuses its memory and took its place
+  pgo_destroy_tetmeshgeo(tetmesh);
+  double otherVertices[] = { 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1 };
+  int otherTets[] = { 0, 1, 2, 3, 1, 2, 3, 4 };
+  auto otherTetmesh = pgo_create_tetmeshgeo(5, otherVertices, 2, otherTets);
+  ASSERT_NE(otherTetmesh, nullptr);
+  EXPECT_DOUBLE_EQ(pgo_smooth_rs_energy_func(energy, x), f);
+
+  pgo_destroy_smooth_rs_energy(energy);
+  pgo_destroy_tetmeshgeo(otherTetmesh);
+}
 #endif
 
 TEST(PgoCTest, UpdatesTetMeshVerticesWithoutChangingSourceMesh)

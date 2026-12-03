@@ -53,7 +53,8 @@ protected:
   template<int blockDim, typename MatrixType>
   void computeBlockSparsePattern(const EigenSupport::SpMatD &LTL, std::unordered_map<std::pair<int, int>, MatrixType, EigenSupport::IntPairHash, EigenSupport::IntPairEqual> &blocks) const;
 
-  const Mesh::TetMeshGeo &tetMesh;
+  // a copy: the energy must stay valid after the caller's mesh is gone
+  const Mesh::TetMeshGeo tetMesh;
   EigenSupport::SpMatD LTL9;
   EigenSupport::SpMatD G;
   EigenSupport::VXd restPositions;
