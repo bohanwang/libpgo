@@ -161,20 +161,44 @@ void GreenCoordinates::deform(const double *verticesDisp, double *locationDisp) 
     } }, tbb::static_partitioner());  // end for locations
 }
 
+// angle at a in the triangle (a, b, c); accurate also for nearly flat triangles
+static double angleAt(const Vec3d &a, const Vec3d &b, const Vec3d &c)
+{
+  const Vec3d e1 = b - a, e2 = c - a;
+  return std::atan2(e1.cross(e2).norm(), e1.dot(e2));
+}
+
 double GreenCoordinates::GCTriInt(Vec3d &p, Vec3d &v1, Vec3d &v2, Vec3d &n)
 {
-  double alpha = Mesh::getTriangleAngleRobust(v1, v2, p);
-  double beta = Mesh::getTriangleAngleRobust(p, v1, v2);
-  double sqrtlambda = std::abs((p - v1).norm() * sin(alpha));
+  // integral over the triangle (p, v1, v2), zero if that triangle has no area,
+  // i.e. if p lies on the line through v1 and v2; the closed form below is
+  // singular there (0 log 0, and 0 / 0 at theta = 0)
+  const Vec3d e = v2 - v1;
+  double sqrtlambda = (p - v1).cross(e).norm() / e.norm();  // distance from p to that line
+  if (!(sqrtlambda > 0))
+    return 0.0;
   double lambda = sqrtlambda * sqrtlambda;
+
+  double alpha = angleAt(v1, v2, p);
+  double beta = angleAt(p, v1, v2);
   double sqrtc = (p - n).norm();
   double c = sqrtc * sqrtc;
-  double t[2] = { M_PI - alpha, M_PI - alpha - beta };
+  // pi - alpha - beta is the angle at v2; take it directly so that it stays positive
+  double t[2] = { M_PI - alpha, angleAt(v2, p, v1) };
   double I[2];
   for (int i = 0; i < 2; i++) {
     double S = sin(t[i]);
     double C = cos(t[i]);
-    I[i] = (-0.5) * sign(S) * (2 * sqrtc * atan(sqrtc * C / sqrt(lambda + S * S * c)) + sqrtlambda * log(2 * sqrtlambda * S * S * (1 - 2 * c * C / (c * (1 + C) + lambda + sqrt(lambda * lambda + lambda * c * S * S))) / ((1 - C) * (1 - C))));
+    // 1 - C and 1 + C without cancellation
+    double sinHalf = sin(0.5 * t[i]), cosHalf = cos(0.5 * t[i]);
+    double oneMinusC = 2 * sinHalf * sinHalf, onePlusC = 2 * cosHalf * cosHalf;
+    double root = sqrt(lambda * lambda + lambda * c * S * S);
+    // 1 - 2cC / (c (1 + C) + lambda + root), with all terms positive
+    double ratio = (c * oneMinusC + lambda + root) / (c * onePlusC + lambda + root);
+    // S^2 / (1 - C)^2 = cot^2(t / 2)
+    double cotHalf = cosHalf / sinHalf;
+    double atanTerm = (sqrtc > 0) ? 2 * sqrtc * atan(sqrtc * C / sqrt(lambda + S * S * c)) : 0.0;
+    I[i] = (-0.5) * sign(S) * (atanTerm + sqrtlambda * log(2 * sqrtlambda * cotHalf * cotHalf * ratio));
   }
   return std::abs(I[0] - I[1] - sqrtc * beta) * (-1) / (4 * M_PI);
 }

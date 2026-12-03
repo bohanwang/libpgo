@@ -97,3 +97,22 @@ TEST(GreenCoordinatesGTest, CageSimilarityTransformsInteriorPoints)
   const Vec3d t(-0.7, 0.2, 0.9);
   expectCageMapCarriesInteriorPoints([&](const Vec3d &v) { return Vec3d(1.7 * (R * v) + t); }, 1e-8);
 }
+
+TEST(GreenCoordinatesGTest, PointsLevelWithCageEdgesAreHandled)
+{
+  // each of these projects onto the line through an edge of some cage face
+  // (the face diagonals lie in the planes x = y, x = z and y = z)
+  const std::vector<Vec3d> points = {
+    Vec3d(0.0, 0.0, 0.0),
+    Vec3d(0.3, 0.3, 0.5),
+    Vec3d(0.2, -0.4, 0.2),
+    Vec3d(-0.6, 0.1, 0.1),
+    Vec3d(0.5, 0.5, 0.5),
+    Vec3d(0.1, 0.1 + 1e-15, -0.3),
+  };
+  const Eigen::Matrix3d R = Eigen::AngleAxisd(-1.1, Vec3d(0.3, -0.4, 1.0).normalized()).toRotationMatrix();
+  const Vec3d t(-0.7, 0.2, 0.9);
+  expectCageMapCarriesInteriorPoints([](const Vec3d &v) { return v; }, 1e-12, points);
+  expectCageMapCarriesInteriorPoints([&](const Vec3d &v) { return Vec3d(v + t); }, 1e-8, points);
+  expectCageMapCarriesInteriorPoints([&](const Vec3d &v) { return Vec3d(1.7 * (R * v) + t); }, 1e-8, points);
+}
