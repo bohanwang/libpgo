@@ -35,3 +35,8 @@ add_executable(deformationModelEnergyOffset_gtest deformationModelEnergyOffset_g
 target_link_libraries(deformationModelEnergyOffset_gtest PRIVATE GTest::gtest_main solidDeformationModel nonlinearOptimization)
 set_property(TARGET deformationModelEnergyOffset_gtest PROPERTY FOLDER "tests/gtest")
 gtest_discover_tests(deformationModelEnergyOffset_gtest)
+
+add_executable(tetMeshOccupation_gtest tetMeshOccupation_gtest.cpp)
+target_link_libraries(tetMeshOccupation_gtest PRIVATE GTest::gtest_main solidDeformationModel mesh)
+set_property(TARGET tetMeshOccupation_gtest PROPERTY FOLDER "tests/gtest")
+gtest_discover_tests(tetMeshOccupation_gtest)

@@ -14,18 +14,76 @@ copyright to USC,MIT,NUS
 #include <tbb/enumerable_thread_specific.h>
 #include <tbb/cache_aligned_allocator.h>
 
-#include <random>
 #include <vector>
 #include <atomic>
+#include <cstdint>
+
+namespace
+{
+// Random points in one tet. Every tet gets its own generator, seeded from a
+// fixed seed and the tet index, so the occupation does not depend on how the
+// tets are scheduled and is the same from run to run.
+class TetSampler
+{
+public:
+  explicit TetSampler(int tetIndex):
+    state(mix(0x5851f42d4c957f2dull + static_cast<uint64_t>(tetIndex))) {}
+
+  // a point uniformly distributed in the tet
+  pgo::Vec3d samplePoint(const pgo::Vec3d *tetVertices, const pgo::Vec4i &tet)
+  {
+    double s = uniform();
+    double t = uniform();
+    double u = uniform();
+    if (s + t > 1.0) {  // cut'n fold the cube into a prism
+
+      s = 1.0 - s;
+      t = 1.0 - t;
+    }
+
+    if (t + u > 1.0) {  // cut'n fold the prism into a tetrahedron
+
+      double tmp = u;
+      u = 1.0 - s - t;
+      t = 1.0 - tmp;
+    }
+    else if (s + t + u > 1.0) {
+      double tmp = u;
+      u = s + t + u - 1.0;
+      s = 1 - t - tmp;
+    }
+
+    // s, t, u and 1 - s - t - u are the barycentric coordinates of the random point
+    const double w[4] = { s, t, u, 1 - s - t - u };
+    pgo::Vec3d p = pgo::Vec3d::Zero();
+    for (int vi = 0; vi < 4; vi++)
+      p += w[vi] * tetVertices[tet[vi]];
+    return p;
+  }
+
+private:
+  // SplitMix64 (Steele, Lea and Flood 2014)
+  static uint64_t mix(uint64_t z)
+  {
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
+    return z ^ (z >> 31);
+  }
+  // uniform in [0, 1), from the top 53 bits
+  double uniform()
+  {
+    state += 0x9e3779b97f4a7c15ull;
+    return static_cast<double>(mix(state) >> 11) * 0x1.0p-53;
+  }
+
+  uint64_t state;
+};
+}  // namespace
 
 void pgo::SolidDeformationModel::computeTetMeshOccupation(int numTetVertices, const Vec3d *tetVertices, int numTets, const Vec4i *tets,
   int numSurfaceVertices, const Vec3d *surfaceVertices, int numTriangles, const Vec3i *triangles,
   double minThreshold, int sampleCount, double *weights)
 {
-  std::random_device rd;
-  std::mt19937 gen(rd());
-  std::uniform_real_distribution<double> randomNumber(0.0, 1.0);
-
   Mesh::TriMeshRef surfaceMeshRef(numSurfaceVertices, surfaceVertices, numTriangles, triangles);
   Mesh::TriMeshBVTree surfaceMeshBVTree;
   surfaceMeshBVTree.buildByInertiaPartition(surfaceMeshRef);
@@ -40,47 +98,10 @@ void pgo::SolidDeformationModel::computeTetMeshOccupation(int numTetVertices, co
   SPDLOG_LOGGER_INFO(pgo::Logging::lgr(), "#tets: {}", numTets);
 
   tbb::parallel_for(0, numTets, [&](int ei) {
+    TetSampler sampler(ei);
     int insideCounter = 0;
     for (int si = 0; si < sampleCount; si++) {
-      double w[4];
-      /*
-      w[0] = randomNumber(gen);
-      w[1] = (1 - w[0]) * randomNumber(gen);
-      w[2] = (1 - w[0] - w[1]) * randomNumber(gen);
-      w[3] = 1 - w[0] - w[1] - w[2];
-      */
-
-      double s = randomNumber(gen);
-      double t = randomNumber(gen);
-      double u = randomNumber(gen);
-      if (s + t > 1.0) {  // cut'n fold the cube into a prism
-
-        s = 1.0 - s;
-        t = 1.0 - t;
-      }
-
-      if (t + u > 1.0) {  // cut'n fold the prism into a tetrahedron
-
-        double tmp = u;
-        u = 1.0 - s - t;
-        t = 1.0 - tmp;
-      }
-      else if (s + t + u > 1.0) {
-        double tmp = u;
-        u = s + t + u - 1.0;
-        s = 1 - t - tmp;
-      }
-
-      w[3] = 1 - s - t - u;  // a,s,t,u are the barycentric coordinates of the random point.
-      w[2] = u;
-      w[1] = t;
-      w[0] = s;
-
-      Vec3d p;
-      p.setZero();
-      for (int vi = 0; vi < 4; vi++) {
-        p += w[vi] * tetVertices[tets[ei][vi]];
-      }
+      Vec3d p = sampler.samplePoint(tetVertices, tets[ei]);
 
       auto ret = surfaceMeshBVTree.closestTriangleQuery(surfaceMeshRef, p);
       Vec3d diff = p - ret.closestPosition;
@@ -109,56 +130,16 @@ void pgo::SolidDeformationModel::computeTetMeshOccupation(int numTetVertices, co
 void pgo::SolidDeformationModel::computeTetMeshOccupation(int numTetVertices, const Vec3d *tetVertices, int numTets, const Vec4i *tets,
   const Vec3d bbIn[2], double minThreshold, int sampleCount, double *weights)
 {
-  std::random_device rd;
-  std::mt19937 gen(rd());
-  std::uniform_real_distribution<double> randomNumber(0.0, 1.0);
   std::atomic<int> numFinished(0);
 
   Mesh::BoundingBox bb(bbIn[0], bbIn[1]);
   SPDLOG_LOGGER_INFO(pgo::Logging::lgr(), "#tets: {}", numTets);
 
   tbb::parallel_for(0, numTets, [&](int ei) {
+    TetSampler sampler(ei);
     int insideCounter = 0;
     for (int si = 0; si < sampleCount; si++) {
-      double w[4];
-      /*
-      w[0] = randomNumber(gen);
-      w[1] = (1 - w[0]) * randomNumber(gen);
-      w[2] = (1 - w[0] - w[1]) * randomNumber(gen);
-      w[3] = 1 - w[0] - w[1] - w[2];
-      */
-
-      double s = randomNumber(gen);
-      double t = randomNumber(gen);
-      double u = randomNumber(gen);
-      if (s + t > 1.0) {  // cut'n fold the cube into a prism
-
-        s = 1.0 - s;
-        t = 1.0 - t;
-      }
-
-      if (t + u > 1.0) {  // cut'n fold the prism into a tetrahedron
-
-        double tmp = u;
-        u = 1.0 - s - t;
-        t = 1.0 - tmp;
-      }
-      else if (s + t + u > 1.0) {
-        double tmp = u;
-        u = s + t + u - 1.0;
-        s = 1 - t - tmp;
-      }
-
-      w[3] = 1 - s - t - u;  // a,s,t,u are the barycentric coordinates of the random point.
-      w[2] = u;
-      w[1] = t;
-      w[0] = s;
-
-      Vec3d p;
-      p.setZero();
-      for (int vi = 0; vi < 4; vi++) {
-        p += w[vi] * tetVertices[tets[ei][vi]];
-      }
+      Vec3d p = sampler.samplePoint(tetVertices, tets[ei]);
 
       if (bb.checkInside(p)) {
         insideCounter++;
