@@ -34,6 +34,7 @@ TRBDF2TimeIntegrator::TRBDF2TimeIntegrator(const EigenSupport::SpMatD &massMatri
 
   temp0 = q;
   qz = q;
+  stepReference = q;
 
   qy = q;
   qvely = q;
@@ -159,8 +160,11 @@ void TRBDF2TimeIntegrator::updateA2()
 
 void TRBDF2TimeIntegrator::updateb1()
 {
-  // b1 = -(2 alpha M qvel + M qacc + D qvel + fext) - A1 q
-  // (the -A1*q term comes from changing the optimization variable from du to u)
+  // b1 = -(2 alpha M qvel + M qacc + D qvel + fext)
+  // The stage energies are 0.5 du^T A du + b^T du with du = u - q; folding
+  // -A q into b instead would cancel O(|A q|) terms for a scene far from the
+  // origin and lose the step.
+  stepReference = q;
 
   // b1 = 2 alpha M qvel
   ES::mv(MasK, qvel, b1);
@@ -179,35 +183,28 @@ void TRBDF2TimeIntegrator::updateb1()
 
   // cblas_dscal(n3, -1.0, b1.data(), 1);
   b1 *= -1;
-
-  // -= A1 q (shift from du to u variable)
-  ES::mv(A1, q, b1, -1.0, 1.0);
 }
 
 void TRBDF2TimeIntegrator::updateb2()
 {
-  // b2 = M (b1 q + b2 qy + b3 qvel + b4 qvely)
-  // (the -A2*q term comes from changing the optimization variable from du to u)
-  temp0.noalias() = beta[0] * q;
-  temp0 += beta[1] * qy;
+  // b2 = M (b1 q + b2 qy + b3 qvel + b4 qvely), in du = u - q like b1.
+  // b2 = -b1 (beta[1] = -beta[0]), so the positions enter as q - qy and
+  // stay exact far from the origin.
+  temp0.noalias() = beta[0] * (q - qy);
 
   temp0 += beta[2] * qvel;
   temp0 += beta[3] * qvely;
 
   ES::mv(MasK, temp0, b2);
 
-  // b2 += D (b6 q + b7 qy)
-  temp0.noalias() = beta[5] * q;
-  temp0 += beta[6] * qy;
+  // b2 += D (b6 q + b7 qy), with b7 = -b6
+  temp0.noalias() = beta[5] * (q - qy);
 
   ES::mv(D, temp0, b2, 1.0, 1.0);
 
   // b2 -= fext
   // cblas_daxpy(n3, -1.0, fext.data(), 1, b2.data(), 1);
   b2 -= f_ext;
-
-  // -= A2 q (shift from du to u variable)
-  ES::mv(A2, q, b2, -1.0, 1.0);
 }
 
 void TRBDF2TimeIntegrator::solve(ES::VXd &x, std::shared_ptr<TRBDF2TimeIntegratorEnergy> eng, int verbose, int printResidual)
@@ -311,12 +308,14 @@ void TRBDF2TimeIntegrator::doTimestep(int updateq, int verbose, int printResidua
     // q1 = u = z2
     // qvel1 = b6 q + b7 qy + b8 (u - q)
     // qacc1 = b1 q + b2 qy + b3 qvel + b4 qvely + b5 (u - q)
+    // (b7 = -b6 and b2 = -b1, so the positions enter as q - qy)
     tbb::parallel_for(
       0, n3, [&](int i) {
         double du = z2[i] - q[i];
+        double dqy = q[i] - qy[i];
         q1[i] = z2[i];
-        qvel1[i] = beta[5] * q[i] + beta[6] * qy[i] + beta[7] * du;
-        qacc1[i] = beta[0] * q[i] + beta[1] * qy[i] + beta[2] * qvel[i] + beta[3] * qvely[i] + beta[4] * du;
+        qvel1[i] = beta[5] * dqy + beta[7] * du;
+        qacc1[i] = beta[0] * dqy + beta[2] * qvel[i] + beta[3] * qvely[i] + beta[4] * du;
       },
       tbb::static_partitioner());
 

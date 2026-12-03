@@ -315,6 +315,51 @@ public:
   {
     return std::static_pointer_cast<const PotentialEnergy>(trEnergy);
   }
+
+  // Assemble the trapezoidal-stage energy the way doTimestep() does, without solving.
+  void prepareTRStage()
+  {
+    assembleImplicitModels();
+    updateD();
+    updateA1();
+    updateb1();
+  }
+};
+
+// 0.5 k |p0 - p1 - r|^2 for two points: a translation-invariant spring.
+class SpringEnergy : public PotentialEnergy
+{
+public:
+  SpringEnergy(double k, const ES::V3d &r):
+    k_(k), r_(r) {}
+
+  double func(ES::ConstRefVecXd x) const override { return 0.5 * k_ * stretch(x).squaredNorm(); }
+  void gradient(ES::ConstRefVecXd x, ES::RefVecXd grad) const override
+  {
+    const ES::V3d d = stretch(x);
+    grad.head<3>() = k_ * d;
+    grad.tail<3>() = -k_ * d;
+  }
+  void hessian(ES::ConstRefVecXd, ES::SpMatD &hess) const override
+  {
+    for (int i = 0; i < 6; i++)
+      for (int j = 0; j < 6; j++)
+        hess.coeffRef(i, j) = i % 3 == j % 3 ? (i / 3 == j / 3 ? k_ : -k_) : 0.0;
+  }
+  void createHessian(ES::SpMatD &hess) const override
+  {
+    hess = ES::MXd::Ones(6, 6).sparseView();
+    hess.coeffs().setZero();
+  }
+  void getDOFs(std::vector<int> &dofs) const override { dofs = { 0, 1, 2, 3, 4, 5 }; }
+  int getNumDOFs() const override { return 6; }
+  double computeMaxStepSize(ES::ConstRefVecXd, ES::ConstRefVecXd) const override { return 1.0; }
+
+private:
+  ES::V3d stretch(ES::ConstRefVecXd x) const { return x.head<3>() - x.tail<3>() - r_; }
+
+  double k_;
+  ES::V3d r_;
 };
 }  // namespace
 
@@ -577,6 +622,94 @@ TEST(DeformationModelEnergyMaxStepGTest, BackwardEulerResolvesSmallStepsAtLargeD
   EXPECT_NEAR(energy->func(x), expected, 1e-13);
   integrator.prepareStepEnergy();
   EXPECT_DOUBLE_EQ(energy->func(x), 0);
+}
+
+TEST(DeformationModelEnergyMaxStepGTest, TRBDF2StageEnergyResolvesSmallStepsAtLargeDisplacement)
+{
+  initializeLogging();
+  ES::SpMatD mass(3, 3);
+  mass.setIdentity();
+  mass.coeffRef(0, 0) = 2;
+  mass.coeffRef(1, 1) = 3;
+  mass.coeffRef(2, 2) = 4;
+  constexpr double h = 1e-3, damping = .4, gamma = .5;
+  TestTRBDF2TimeIntegrator integrator(mass, std::make_shared<ZeroElasticEnergy>(3), damping, 0, gamma, h, 10, 1e-8);
+  const ES::VXd q = ES::VXd::Constant(3, 1e6);
+  const ES::V3d velocity(.2, -.1, .5), acceleration(1, 2, -3), force(.4, -.7, .2);
+  integrator.setqState(q, velocity, acceleration);
+  integrator.setExternalForce(force.data());
+  integrator.prepareTRStage();
+  const auto energy = integrator.getTRStageEnergy();
+
+  // The trapezoidal stage minimizes 0.5 du^T A du + c^T du over du = x - q,
+  // with A = alpha^2 M + alpha D, c = -(2 alpha M v + M a + D v + f), D = damping M.
+  const ES::V3d du(std::ldexp(1., -12), -std::ldexp(1., -13), std::ldexp(1., -14));
+  const ES::VXd x = q + du;
+  const double alpha = 2 / (gamma * h);
+  const ES::M3d M(mass);
+  const ES::M3d A = M * (alpha * alpha + alpha * damping);
+  const ES::V3d c = -(2 * alpha * M * velocity + M * acceleration + damping * M * velocity + force);
+  const double expected = .5 * du.dot(A * du) + c.dot(du);
+  // A step far below the size of q: the energy must not lose it to cancellation.
+  EXPECT_NEAR(energy->func(x) - energy->func(q), expected, 1e-9 * std::abs(expected));
+  ES::VXd g(3);
+  energy->gradient(x, g);
+  EXPECT_LT((g - (A * du + c)).norm(), 1e-9 * c.norm());
+  for (int i = 0; i < 3; ++i) {
+    constexpr double delta = 1.0 / 65536;
+    ES::VXd xp = x, xm = x;
+    xp[i] += delta;
+    xm[i] -= delta;
+    EXPECT_NEAR((energy->func(xp) - energy->func(xm)) / (2 * delta), g[i], 1e-6 * c.norm());
+  }
+}
+
+TEST(DeformationModelEnergyMaxStepGTest, TRBDF2StepIsTheSameForATranslatedScene)
+{
+  initializeLogging();
+  ES::SpMatD mass(6, 6);
+  mass.setIdentity();
+  const double masses[] = { 2, 3, 4, 2.5, 3.5, 1.5 };
+  for (int i = 0; i < 6; i++)
+    mass.coeffRef(i, i) = masses[i];
+  constexpr double h = 1e-3, damping = .4;
+  const double gamma = 2 - std::sqrt(2.0);
+  ES::VXd q(6), velocity(6), force(6);
+  q << 0, 0, 0, 1.1, 0.2, -0.3;
+  velocity << .2, -.1, .5, -.3, .4, .1;
+  force << .4, -.7, .2, 3, -1, .5;
+  const auto spring = std::make_shared<SpringEnergy>(5e4, ES::V3d(-1, -.1, .25));
+
+  // One TR-BDF2 step from q + offset; returns the displacement and the velocity.
+  auto step = [&](double offset, ES::VXd &displacement, ES::VXd &newVelocity) {
+    TestTRBDF2TimeIntegrator integrator(mass, spring, damping, 0, gamma, h, 20, 1e-10);
+    const ES::VXd start = q + ES::VXd::Constant(6, offset);
+    integrator.setqState(start, velocity, ES::VXd::Zero(6));
+    integrator.setExternalForce(force.data());
+    integrator.doTimestep(1, 0, 0);
+    ES::VXd end(6);
+    newVelocity.resize(6);
+    integrator.getq(end);
+    integrator.getqvel(newVelocity);
+    displacement = end - start;
+  };
+
+  ES::VXd displacement0, velocity0;
+  step(0, displacement0, velocity0);
+  ASSERT_GT(displacement0.norm(), 1e-4);
+
+  // 1e6 is stored to about 1e-10, so a solve far from the origin can match
+  // the step to that resolution, but no better.
+  for (double offset : { 1e6, -1e6 }) {
+    ES::VXd displacement, newVelocity;
+    step(offset, displacement, newVelocity);
+    EXPECT_LT((displacement - displacement0).cwiseAbs().maxCoeff(), 2e-9) << "offset " << offset << '\n'
+                                                                           << displacement.transpose() << '\n'
+                                                                           << displacement0.transpose();
+    EXPECT_LT((newVelocity - velocity0).cwiseAbs().maxCoeff(), 1e-5) << "offset " << offset << '\n'
+                                                                     << newVelocity.transpose() << '\n'
+                                                                     << velocity0.transpose();
+  }
 }
 
 TEST(DeformationModelEnergyMaxStepGTest, ImplicitBackwardEulerTakesMinWithOtherEnergy)

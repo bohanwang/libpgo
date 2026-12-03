@@ -37,24 +37,18 @@ void TRBDF2TimeIntegratorEnergy::beginIteration(ES::ConstRefVecXd x) const
 
 double TRBDF2TimeIntegratorEnergy::func(ES::ConstRefVecXd x) const
 {
-  // x is u (the full position), not du
-  //std::cout << "Energy: ";
-  // 0.5 A u^2
-  double energy = ES::vTMv(A, x, intg->temp0, 0) * 0.5;
+  // x is u (the full position), not du; the inertial part is evaluated in
+  // du = u - q, which has the same minimizer as an expression in u but does
+  // not lose small energy changes to cancellation for large q.
+  // 0.5 du^T A du + b^T du
+  const ES::VXd du = x - intg->stepReference;
+  double energy = ES::vTMv(A, du, intg->temp0, 0) * 0.5 + du.dot(b);
 
-  //std::cout << energy << ',';
   for (size_t i = 0; i < intg->implicitModelsAll.size(); i++) {
     // elastic(u)
     double tempEnergy = intg->implicitModelsAll[i]->func(x);
     energy += tempEnergy;
   }
-
-  // b^T u
-  // double last_term = cblas_ddot(intg->n3, x.data(), 1, b.data(), 1);
-  double last_term = x.dot(b);
-
-  energy += last_term;
-  // std::cout << last_term << std::endl;
 
   return energy;
 }
@@ -62,8 +56,10 @@ double TRBDF2TimeIntegratorEnergy::func(ES::ConstRefVecXd x) const
 void TRBDF2TimeIntegratorEnergy::gradient(ES::ConstRefVecXd x, ES::RefVecXd grad) const
 {
   // x is u (the full position)
-  // A u
-  ES::mv(A, x, grad, 0);
+  // A du + b, du = u - q
+  const ES::VXd du = x - intg->stepReference;
+  ES::mv(A, du, grad, 0);
+  grad += b;
 
   for (size_t i = 0; i < intg->implicitModelsAll.size(); i++) {
     ES::VXd &fint = *intg->implicitModelsAll_fint[i];
@@ -73,10 +69,6 @@ void TRBDF2TimeIntegratorEnergy::gradient(ES::ConstRefVecXd x, ES::RefVecXd grad
     // cblas_daxpy(intg->n3, 1.0, fint.data(), 1, grad.data(), 1);
     grad += fint;
   }
-
-  // b
-  // cblas_daxpy(intg->n3, 1.0, b.data(), 1, grad.data(), 1);
-  grad += b;
 }
 
 void TRBDF2TimeIntegratorEnergy::hessian(ES::ConstRefVecXd x, ES::SpMatD &hess) const
@@ -117,15 +109,9 @@ int TRBDF2TimeIntegratorEnergy::getNumDOFs() const
 void TRBDF2TimeIntegratorEnergy::printImplicitEnergy(ES::ConstRefVecXd x) const
 {
   // x is u (the full position)
-  //std::cout << "Energy: ";
-  // 0.5 Au^2
-  double energy = ES::vTMv(A, x, intg->temp0, 0) * 0.5;
-
-  // + b^T u
-  // double last_term = cblas_ddot(intg->n3, x.data(), 1, b.data(), 1);
-  double last_term = x.dot(b);
-
-  energy += last_term;
+  // 0.5 du^T A du + b^T du, du = u - q
+  const ES::VXd du = x - intg->stepReference;
+  double energy = ES::vTMv(A, du, intg->temp0, 0) * 0.5 + du.dot(b);
 
   std::cout << "  main: " << energy << '\n';
 

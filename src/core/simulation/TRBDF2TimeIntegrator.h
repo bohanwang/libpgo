@@ -51,6 +51,9 @@ protected:
   EigenSupport::VXd b1, b2;
 
   EigenSupport::VXd z1, z2;
+  // q at the start of the current step; both stage energies are evaluated in
+  // du = x - stepReference, so that they keep small steps far from the origin.
+  EigenSupport::VXd stepReference;
   EigenSupport::VXd qz, temp0;
   EigenSupport::VXd qy, qvely, qaccy;
   EigenSupport::VXd zero;
