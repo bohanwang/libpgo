@@ -2177,8 +2177,9 @@ int VolumetricMesh::saveInterpolationWeights(const char *filename, int numTarget
   for (int currentVertex = 0; currentVertex < numTargetLocations; currentVertex++) {
     fprintf(fout, "%d", currentVertex);
 
+    // %.17g round-trips every double; %lf kept only 6 decimals
     for (int j = 0; j < numElementVertices_; j++)
-      fprintf(fout, " %d %lf", vertices_[currentVertex * numElementVertices_ + j],
+      fprintf(fout, " %d %.17g", vertices_[currentVertex * numElementVertices_ + j],
         weights[currentVertex * numElementVertices_ + j]);
 
     fprintf(fout, "\n");

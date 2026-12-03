@@ -667,3 +667,34 @@ TEST(VolumetricMeshGTest, InterpolatedGradientsAreRowMajorForTetAndCubicMeshes)
         EXPECT_NEAR(grad[i + 3 * j], A(i, j), 1e-10) << i << "," << j;
   }
 }
+
+TEST(VolumetricMeshGTest, InterpolationWeightsSurviveATextRoundTrip)
+{
+  ScopedTempDir tempDir;
+  const fs::path path = tempDir.path() / "weights.interp";
+
+  const int vertices[8] = { 0, 1, 2, 3, 4, 5, 6, 7 };
+  const double weights[8] = { 1.0 / 3.0, 1.0 / 3.0, 1.0 / 7.0, 1.0 - 2.0 / 3.0 - 1.0 / 7.0,
+    0.123456789012345678, 1.5e-9, -2.5e-12, 1.0 - 0.123456789012345678 - 1.5e-9 + 2.5e-12 };
+  ASSERT_EQ(VolumetricMesh::saveInterpolationWeights(path.string().c_str(), 2, 4, vertices, weights), 0);
+
+  int *loadedVertices = nullptr;
+  double *loadedWeights = nullptr;
+  ASSERT_EQ(VolumetricMesh::loadInterpolationWeights(path.string().c_str(), 2, 4, &loadedVertices, &loadedWeights), 0);
+  for (int i = 0; i < 8; i++) {
+    EXPECT_EQ(loadedVertices[i], vertices[i]) << i;
+    // the text file used to keep 6 decimals, so 1.5e-9 came back as 0
+    EXPECT_EQ(loadedWeights[i], weights[i]) << i;
+  }
+  free(loadedVertices);
+  free(loadedWeights);
+
+  // files written with the old 6-decimal format still load
+  writeTextFile(path, "0 0 0.333333 1 0.333333 2 0.142857 3 0.190476\n1 4 0.123457 5 0.000000 6 -0.000000 7 0.876543\n");
+  ASSERT_EQ(VolumetricMesh::loadInterpolationWeights(path.string().c_str(), 2, 4, &loadedVertices, &loadedWeights), 0);
+  EXPECT_EQ(loadedVertices[7], 7);
+  EXPECT_DOUBLE_EQ(loadedWeights[0], 0.333333);
+  EXPECT_DOUBLE_EQ(loadedWeights[7], 0.876543);
+  free(loadedVertices);
+  free(loadedWeights);
+}
