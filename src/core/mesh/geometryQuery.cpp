@@ -565,7 +565,8 @@ Mat3d getTetInertiaTensorAroudOrigin(const Vec3d &a, const Vec3d &b, const Vec3d
 
   double Cp = absdetJ * (2 * x1 * y1 + x2 * y1 + x3 * y1 + x4 * y1 + x1 * y2 + 2 * x2 * y2 + x3 * y2 + x4 * y2 + x1 * y3 + x2 * y3 + 2 * x3 * y3 + x4 * y3 + x1 * y4 + x2 * y4 + x3 * y4 + 2 * x4 * y4) / 120.0;
 
-  return asMat3d(A, -Bp, -Cp, -Bp, B, -Ap, -Cp, -Ap, C);
+  // Ap, Bp, Cp integrate yz, xz and xy, so the xy product of inertia is -Cp and the xz one is -Bp
+  return asMat3d(A, -Cp, -Bp, -Cp, B, -Ap, -Bp, -Ap, C);
 }
 
 Mat3d getTetInertiaTensorAroundCOM(const Vec3d &t0, const Vec3d &t1, const Vec3d &t2, const Vec3d &t3, const Vec3d &tetCenterOfMass,

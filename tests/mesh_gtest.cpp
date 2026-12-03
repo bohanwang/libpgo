@@ -609,3 +609,54 @@ TEST(MeshGTest, BoxInertiaTensorMatchesTheClosedForm)
                                        << sum;
   }
 }
+
+TEST(MeshGTest, TetInertiaTensorHasTheProductsOfInertiaInPlace)
+{
+  // corner tet with legs (a, b, c) on the axes: around the origin, I_xy = -m ab / 20,
+  // I_xz = -m ac / 20, I_yz = -m bc / 20 and I_xx = m (b^2 + c^2) / 10
+  const double a = 2, b = 1, c = 3, m = a * b * c / 6;
+  const Vec3d o(0, 0, 0), x(a, 0, 0), y(0, b, 0), z(0, 0, c);
+  const pgo::Mat3d I = pgo::Mesh::getTetInertiaTensorAroudOrigin(o, x, y, z, pgo::Mesh::getTetDeterminant(o, x, y, z));
+  EXPECT_NEAR(I(0, 1), -m * a * b / 20, 1e-12);
+  EXPECT_NEAR(I(0, 2), -m * a * c / 20, 1e-12);
+  EXPECT_NEAR(I(1, 2), -m * b * c / 20, 1e-12);
+  EXPECT_NEAR(I(0, 0), m * (b * b + c * c) / 10, 1e-12);
+  EXPECT_NEAR(I(1, 1), m * (a * a + c * c) / 10, 1e-12);
+  EXPECT_NEAR(I(2, 2), m * (a * a + b * b) / 10, 1e-12);
+  EXPECT_LT((I - I.transpose()).norm(), 1e-15);
+
+  // the six positively oriented Kuhn tets of a box add up to the box
+  const Vec3d side(1.0, 2.0, 3.0);
+  const Vec3d center = 0.5 * side;
+  const int perms[6][3] = { { 0, 1, 2 }, { 0, 2, 1 }, { 1, 0, 2 }, { 1, 2, 0 }, { 2, 0, 1 }, { 2, 1, 0 } };
+  pgo::Mat3d sum = pgo::Mat3d::Zero();
+  for (const auto &perm : perms) {
+    Vec3d v[4];
+    v[0] = Vec3d::Zero();
+    for (int s = 0; s < 3; s++) {
+      v[s + 1] = v[s];
+      v[s + 1][perm[s]] = side[perm[s]];
+    }
+    if (pgo::Mesh::getTetDeterminant(v[0], v[1], v[2], v[3]) < 0)
+      std::swap(v[2], v[3]);
+    sum += pgo::Mesh::shiftInertiaTensorAroundMassCenterToReferencePoint(pgo::Mesh::getTetInertiaTensorAroundCOM(v[0], v[1], v[2], v[3]),
+      pgo::Mesh::getTetVolume(v[0], v[1], v[2], v[3]), center - pgo::Mesh::getTetCenterOfMass(v[0], v[1], v[2], v[3]));
+  }
+  const pgo::Mat3d box = pgo::Mesh::getBoxInertiaTensorAroundCOM(side, side.prod());
+  EXPECT_LT((sum - box).norm(), 1e-12) << sum;
+
+  // the solid inertia of a closed mesh, built from signed tets, for the same box away from the origin
+  const Vec3d lo(0.5, -2.0, 1.5);
+  std::vector<Vec3d> vertices;
+  for (int i = 0; i < 8; i++)
+    vertices.push_back(lo + Vec3d((i & 1) ? side[0] : 0, (i & 2) ? side[1] : 0, (i & 4) ? side[2] : 0));
+  const TriMeshGeo boxMesh(vertices, { Vec3i(0, 2, 3), Vec3i(0, 3, 1), Vec3i(4, 5, 7), Vec3i(4, 7, 6), Vec3i(0, 1, 5), Vec3i(0, 5, 4),
+                                       Vec3i(2, 6, 7), Vec3i(2, 7, 3), Vec3i(0, 4, 6), Vec3i(0, 6, 2), Vec3i(1, 3, 7), Vec3i(1, 7, 5) });
+  double mass = 0;
+  Vec3d com;
+  pgo::Mat3d inertia;
+  boxMesh.ref().computeSolidInertiaParameters(mass, com, inertia);
+  EXPECT_NEAR(mass, side.prod(), 1e-12);
+  EXPECT_LT((com - (lo + center)).norm(), 1e-12);
+  EXPECT_LT((inertia - box).norm(), 1e-10) << inertia;
+}

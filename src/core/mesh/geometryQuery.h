@@ -259,7 +259,8 @@ inline void getTriangleInertiaTensorVectorAroundOrigin(const Vec3d &t0, const Ve
 
 // assume tet has uniform density of 1
 // AroundCOM: compute tet inertia tensor around its center of mass
-// Note: don't know how the orientation of the tet affect this inertia tensor
+// Note: the tensor scales with tetDeterminant including its sign, so a negatively oriented tet
+// gives the negated tensor; summing signed tets over a closed surface relies on this
 Mat3d getTetInertiaTensorAroundCOM(const Vec3d &a, const Vec3d &b, const Vec3d &c, const Vec3d &d, const Vec3d &tetCenterOfMass,
   double tetDeterminant);
 inline Mat3d getTetInertiaTensorAroundCOM(const Vec3d &a, const Vec3d &b, const Vec3d &c, const Vec3d &d)
