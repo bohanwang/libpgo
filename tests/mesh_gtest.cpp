@@ -13,6 +13,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -542,4 +543,43 @@ TEST(MeshGTest, RemoveIdenticalVerticesMergesEveryDuplicate)
     ASSERT_LT(oldToNew[i], 3);
     EXPECT_EQ(unique[oldToNew[i]], vertices[i]);
   }
+}
+
+TEST(MeshGTest, BinaryObjSaveReportsWriteErrors)
+{
+  // large enough that the vertex block does not fit in the stdio buffer
+  std::vector<Vec3d> vertices;
+  std::vector<Vec3i> triangles;
+  for (int i = 0; i < 2000; i++)
+    vertices.emplace_back(i, (i % 7) * 0.5, (i % 3) * 0.25);
+  for (int i = 0; i + 2 < 2000; i++)
+    triangles.emplace_back(i, i + 1, i + 2);
+  const TriMeshGeo large(vertices, triangles);
+  const TriMeshGeo small = makeUnitSquareMesh();
+
+  const std::filesystem::path dir = std::filesystem::temp_directory_path() /
+    ("libpgo-mesh-gtest-objb-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  std::filesystem::create_directories(dir);
+
+  // a successful save writes as many bytes as its header announces
+  const std::filesystem::path good = dir / "good.objb";
+  ASSERT_TRUE(large.save(good.string()));
+  {
+    std::ifstream in(good, std::ios::binary);
+    unsigned int headerBytes = 0;
+    in.read(reinterpret_cast<char *>(&headerBytes), sizeof(headerBytes));
+    EXPECT_EQ(static_cast<std::uintmax_t>(headerBytes), std::filesystem::file_size(good));
+  }
+
+  // a file that cannot be created
+  EXPECT_FALSE(large.save((dir / "missing" / "bad.objb").string()));
+
+  // a device that accepts the open but fails every write
+  if (std::filesystem::exists("/dev/full")) {
+    const std::filesystem::path full = dir / "full.objb";
+    std::filesystem::create_symlink("/dev/full", full);
+    EXPECT_FALSE(large.save(full.string()));
+    EXPECT_FALSE(small.save(full.string()));
+  }
+  std::filesystem::remove_all(dir);
 }

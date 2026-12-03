@@ -50,6 +50,7 @@
 #include <map>
 #include <numeric>
 #include <iomanip>
+#include <memory>
 
 /////////////////////////////////////////////////////////////////
 //                   TriMeshRef functions
@@ -265,11 +266,16 @@ bool saveToAscii(const TriMeshRef &mesh, const std::string &filename)
 
 bool saveToBinary(const TriMeshRef &mesh, const std::string &filename)
 {
-  FILE *fout = fopen(filename.c_str(), "wb");
-  if (fout == nullptr) {
+  struct FileCloser
+  {
+    void operator()(FILE *f) const { fclose(f); }
+  };
+  std::unique_ptr<FILE, FileCloser> file(fopen(filename.c_str(), "wb"));
+  if (file == nullptr) {
     std::cout << "Error: could not write to file " << filename << std::endl;
     return false;
   }
+  FILE *fout = file.get();
 
   // first pass: count the total number of bytes to be written to the file
   // second pass: do the actual writing
@@ -294,55 +300,55 @@ bool saveToBinary(const TriMeshRef &mesh, const std::string &filename)
     // save the flag that determines whether to output materials or not
     int outputMaterials = 0;
     if (pass == WRITE_TO_DISK && fwrite(&outputMaterials, sizeof(int), 1, fout) != 1)
-      return 1;
+      return false;
     bytes += sizeof(int);
 
     // save the number of vertices
     unsigned int numVertices = mesh.numVertices();
     if (pass == WRITE_TO_DISK && fwrite(&numVertices, sizeof(unsigned int), 1, fout) != 1)
-      return 1;
+      return false;
     bytes += sizeof(unsigned int);
 
     // save vertices
     items = 3 * numVertices;
     if (pass == WRITE_TO_DISK && fwrite(mesh.positions(), sizeof(double), items, fout) != items)
-      return 1;
+      return false;
     bytes += items * sizeof(double);
 
     // save the number of texture coordinates
     unsigned int numTexCoordinates = 0;
     if (pass == WRITE_TO_DISK && fwrite(&numTexCoordinates, sizeof(unsigned int), 1, fout) != 1)
-      return 1;
+      return false;
     bytes += sizeof(unsigned int);
 
     // save the number of normals
     unsigned int numNormals = 0;
     if (pass == WRITE_TO_DISK && fwrite(&numNormals, sizeof(unsigned int), 1, fout) != 1)
-      return 1;
+      return false;
     bytes += sizeof(unsigned int);
 
     // save the number of groups
     unsigned int numGroups = 1;
     if (pass == WRITE_TO_DISK && fwrite(&numGroups, sizeof(unsigned int), 1, fout) != 1)
-      return 1;
+      return false;
     bytes += sizeof(unsigned int);
 
     // save group name
     const char *groupName = "defaultGroup";
     unsigned int strLength = static_cast<unsigned int>(strlen(groupName));
     if (pass == WRITE_TO_DISK && fwrite(&strLength, sizeof(unsigned int), 1, fout) != 1)
-      return 1;
+      return false;
     bytes += sizeof(unsigned int);
 
     items = strLength;
     if (pass == WRITE_TO_DISK && fwrite(groupName, sizeof(char), items, fout) != items)
-      return 1;
+      return false;
     bytes += items * sizeof(char);
 
     // save the number of faces of the current group
     unsigned int numFaces = mesh.numTriangles();
     if (pass == WRITE_TO_DISK && fwrite(&numFaces, sizeof(unsigned int), 1, fout) != 1)
-      return 1;
+      return false;
     bytes += sizeof(unsigned int);
 
     // save the number of vertices of each face in current group
@@ -350,7 +356,7 @@ bool saveToBinary(const TriMeshRef &mesh, const std::string &filename)
     if (pass == WRITE_TO_DISK) {
       for (int i = 0; i < mesh.numTriangles(); i++) {
         if (fwrite(&numVtxPerFace, sizeof(unsigned int), 1, fout) != 1)
-          return 1;
+          return false;
       }
     }
     bytes += mesh.numTriangles() * sizeof(unsigned int);
@@ -362,26 +368,30 @@ bool saveToBinary(const TriMeshRef &mesh, const std::string &filename)
       for (int j = 0; j < 3; j++)
         vtxIndices[i * 3 + j] = mesh.triVtxID(i, j) + 1;  // 1-index
     if (pass == WRITE_TO_DISK && fwrite(vtxIndices.data(), sizeof(unsigned int), items, fout) != items)
-      return 1;
+      return false;
     bytes += items * sizeof(unsigned int);
 
     std::vector<unsigned int> buffer(mesh.numTriangles() * 3, 0.0);
 
     // save texture coordinates
     if (pass == WRITE_TO_DISK && fwrite(buffer.data(), sizeof(unsigned int), items, fout) != items)
-      return 1;
+      return false;
     bytes += items * sizeof(unsigned int);
 
     // save normal coordinates
     if (pass == WRITE_TO_DISK && fwrite(buffer.data(), sizeof(unsigned int), items, fout) != items)
-      return 1;
+      return false;
     bytes += items * sizeof(unsigned int);
 
     if (pass == COUNT_BYTES)
       totalBytes = (unsigned int)bytes;
   }  // for pass
 
-  fclose(fout);
+  // buffered data is written out here, so a full disk may only show up now
+  if (fclose(file.release()) != 0) {
+    std::cout << "Error: could not write to file " << filename << std::endl;
+    return false;
+  }
   return true;
 }
 
