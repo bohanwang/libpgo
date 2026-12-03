@@ -675,6 +675,8 @@ try {
 
   // sim type
   std::string simType = jconfig.getString("sim-type");
+  if (simType != "dynamic" && simType != "static")
+    throw std::invalid_argument(fmt::format("`sim-type` must be \"dynamic\" or \"static\", not \"{}\".", simType));
 
   // output
   std::string outputFolder = jconfig.getResolvedPath("output", 1);

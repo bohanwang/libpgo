@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -402,4 +403,29 @@ TEST(PgoCTest, MeshSegmentationReportsThatItIsUnavailable)
   EXPECT_EQ(classIDs, std::vector<int>(4, -7));
 
   pgo_destroy_trimeshgeo(trimesh);
+}
+
+TEST(PgoCTest, RunSimFromConfigRejectsAnUnknownSimType)
+{
+  pgo_init();
+
+  ScopedTempDir tempDir;
+  const fs::path configPath = writeBoxSimConfig(tempDir.path(), "0.001", 1);
+  std::string config;
+  {
+    std::ifstream in(configPath);
+    config.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  }
+  const std::string dynamicEntry = "\"sim-type\": \"dynamic\"";
+  const size_t pos = config.find(dynamicEntry);
+  ASSERT_NE(pos, std::string::npos);
+  config.replace(pos, dynamicEntry.size(), "\"sim-type\": \"dynamc\"");
+  {
+    std::ofstream out(configPath);
+    out << config;
+  }
+
+  // a misspelled sim-type used to skip both branches and report success
+  EXPECT_EQ(pgo_run_sim_from_config(configPath.string().c_str()), 1);
+  EXPECT_FALSE(fs::exists(tempDir.path() / "out"));
 }

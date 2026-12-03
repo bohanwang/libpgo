@@ -1224,3 +1224,42 @@ TEST(RunSimCliGTest, StaticSolveCreatesTheResultFolder)
   ASSERT_EQ(runSimWithConfig(binary, tempDir.path() / "static.json", config), 0);
   EXPECT_TRUE(fs::exists(resultPath));
 }
+
+TEST(RunSimCliGTest, UnknownSimTypeIsRejected)
+{
+  const fs::path binary = runSimBinaryPath();
+  if (binary.empty())
+    GTEST_SKIP() << "PGO_TEST_RUN_SIM_BIN is not defined for this test target.";
+  ASSERT_TRUE(fs::exists(binary));
+
+  ScopedTempDir tempDir;
+  const fs::path outputDir = tempDir.path() / "out";
+  // a misspelled sim-type used to skip both branches and exit with 0
+  for (const char *simType : { "dynamc", "Static", "" }) {
+    SCOPED_TRACE(simType);
+    nlohmann::json config = makeRunSimBoxConfig(outputDir, 1, 0.0);
+    config["sim-type"] = simType;
+    EXPECT_EQ(runSimWithConfig(binary, tempDir.path() / "bad-sim-type.json", config), 1);
+    EXPECT_FALSE(fs::exists(outputDir));
+  }
+}
+
+TEST(RunShellSimCliGTest, UnknownSimTypeIsRejected)
+{
+  const fs::path binary = runShellSimBinaryPath();
+  ASSERT_FALSE(binary.empty());
+  ASSERT_TRUE(fs::exists(binary));
+
+  ScopedTempDir tempDir;
+  const fs::path configPath = tempDir.path() / "shell-bad-sim-type.json";
+  const fs::path outputDir = tempDir.path() / "shell-output";
+  for (const char *simType : { "dynamc", "Static", "" }) {
+    SCOPED_TRACE(simType);
+    nlohmann::json config = nlohmann::json::parse(
+      makeShellSimConfig(shellExampleDir() / "shell.obj", shellExampleDir() / "shell-fixed.txt", outputDir, 1, 1));
+    config["sim-type"] = simType;
+    writeTextFile(configPath, config.dump(2));
+    EXPECT_EQ(exitCodeOf(runCommand(shellExecutable(binary) + " " + quotePath(configPath))), 1);
+    EXPECT_FALSE(fs::exists(outputDir));
+  }
+}

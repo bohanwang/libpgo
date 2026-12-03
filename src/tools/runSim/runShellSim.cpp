@@ -141,6 +141,8 @@ try {
 
   // sim type
   std::string simType = jconfig.getString("sim-type");
+  if (simType != "dynamic" && simType != "static")
+    throw std::invalid_argument(fmt::format("`sim-type` must be \"dynamic\" or \"static\", not \"{}\".", simType));
   const bool restartFromU = jconfig.exist("restart-from-u") ? jconfig.getValue<bool>("restart-from-u", 1) : false;
   if (restartFromU && simType != "dynamic")
     throw std::invalid_argument("`restart-from-u=true` is only supported for dynamic simulations.");
