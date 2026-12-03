@@ -41,6 +41,11 @@ if(TARGET geometryPotentialEnergies)
   gtest_discover_tests(centerOfMassMatchingEnergy_gtest)
 endif()
 
+add_executable(volumetricMesh_gtest volumetricMesh_gtest.cpp)
+target_link_libraries(volumetricMesh_gtest PRIVATE GTest::gtest_main volumetricMesh)
+set_property(TARGET volumetricMesh_gtest PROPERTY FOLDER "tests/gtest")
+gtest_discover_tests(volumetricMesh_gtest)
+
 add_executable(barycentricCoordinates_gtest barycentricCoordinates_gtest.cpp)
 target_link_libraries(barycentricCoordinates_gtest PRIVATE GTest::gtest_main interpolationCoordinates volumetricMesh)
 set_property(TARGET barycentricCoordinates_gtest PROPERTY FOLDER "tests/gtest")

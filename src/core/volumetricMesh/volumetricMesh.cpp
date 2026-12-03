@@ -420,11 +420,11 @@ void VolumetricMesh::loadFromAscii(const char *filename, elementType *elementTyp
       // now, ch points to the first character after the comma
 
       if (strcmp(materialType, "ENU") == 0) {
-        // material specified by E, nu, density
-        double density, E, nu;
-        sscanf(ch, "%lf,%lf,%lf", &density, &E, &nu);
+        // material specified by density, E, nu; all three are required
+        double density = 0.0, E = 0.0, nu = 0.0;
+        int numFields = sscanf(ch, "%lf,%lf,%lf", &density, &E, &nu);
 
-        if ((E > 0) && (nu > -1.0) && (nu < 0.5) && (density > 0)) {
+        if ((numFields == 3) && (E > 0) && (nu > -1.0) && (nu < 0.5) && (density > 0)) {
           // create new material
           std::string name(materialNameC);
           materials[countNumMaterials] = new ENuMaterial(name, density, E, nu);
@@ -544,11 +544,11 @@ void VolumetricMesh::loadFromAscii(const char *filename, elementType *elementTyp
         }
       }
       else if (strncmp(materialType, "MOONEYRIVLIN", 12) == 0) {
-        // mu01, m10, v1, density
-        double density, mu01, mu10, v1;
-        sscanf(ch, "%lf,%lf,%lf,%lf", &density, &mu01, &mu10, &v1);
+        // density, mu01, mu10, v1; all four are required
+        double density = 0.0, mu01 = 0.0, mu10 = 0.0, v1 = 0.0;
+        int numFields = sscanf(ch, "%lf,%lf,%lf,%lf", &density, &mu01, &mu10, &v1);
 
-        if (density > 0) {
+        if ((numFields == 4) && (density > 0)) {
           // create new material
           std::string name(materialNameC);
           materials[countNumMaterials] = new MooneyRivlinMaterial(name, density, mu01, mu10, v1);
@@ -1127,7 +1127,7 @@ int VolumetricMesh::saveToAscii(const char *filename, elementType elementType_) 
       double mu01 = material->getmu01();
       double mu10 = material->getmu10();
       double v1 = material->getv1();
-      fprintf(fout, "MOONEYRIVLIN, %.15G, %.15G, %.20G %.15G\n", density, mu01, mu10, v1);
+      fprintf(fout, "MOONEYRIVLIN, %.15G, %.15G, %.20G, %.15G\n", density, mu01, mu10, v1);
     }
     fprintf(fout, "\n");
   }

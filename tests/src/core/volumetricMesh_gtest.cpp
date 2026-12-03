@@ -1,0 +1,110 @@
+#include <gtest/gtest.h>
+
+#include "tetMesh.h"
+#include "volumetricMeshENuMaterial.h"
+#include "volumetricMeshMooneyRivlinMaterial.h"
+
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <string>
+
+using namespace pgo;
+using namespace pgo::VolumetricMeshes;
+
+namespace
+{
+namespace fs = std::filesystem;
+
+class ScopedTempDir
+{
+public:
+  ScopedTempDir()
+  {
+    const auto uniqueSuffix = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    dir = fs::temp_directory_path() / ("libpgo-volumetric-mesh-gtest-" + uniqueSuffix);
+    fs::create_directories(dir);
+  }
+
+  ~ScopedTempDir()
+  {
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+  }
+
+  const fs::path &path() const { return dir; }
+
+private:
+  fs::path dir;
+};
+
+void writeTextFile(const fs::path &path, const std::string &contents)
+{
+  std::ofstream out(path);
+  ASSERT_TRUE(out.is_open());
+  out << contents;
+}
+
+std::string unitTetVeg(const std::string &materialLine)
+{
+  return "*VERTICES\n4 3 0 0\n1 0 0 0\n2 1 0 0\n3 0 1 0\n4 0 0 1\n\n"
+         "*ELEMENTS\nTET\n1 4 0\n1 1 2 3 4\n\n"
+         "*MATERIAL mat\n" +
+    materialLine +
+    "\n\n"
+    "*REGION\nallElements, mat\n";
+}
+}  // namespace
+
+TEST(VolumetricMeshGTest, MooneyRivlinMaterialSurvivesAnAsciiRoundTrip)
+{
+  ScopedTempDir tempDir;
+  const fs::path path = tempDir.path() / "mooney.veg";
+
+  TetMesh mesh(Vec3d(0, 0, 0), Vec3d(1, 0, 0), Vec3d(0, 1, 0), Vec3d(0, 0, 1));
+  VolumetricMesh::MooneyRivlinMaterial material("mr", 1000.0, 200000.0, 3000000.0, 0.4);
+  mesh.setMaterial(0, &material);
+  ASSERT_EQ(mesh.saveToAscii(path.string().c_str()), 0);
+
+  TetMesh loaded(path.string().c_str(), VolumetricMesh::ASCII, 0);
+  ASSERT_EQ(loaded.getNumMaterials(), 1);
+  const VolumetricMesh::MooneyRivlinMaterial *reloaded = downcastMooneyRivlinMaterial(loaded.getMaterial(0));
+  ASSERT_NE(reloaded, nullptr);
+  EXPECT_DOUBLE_EQ(reloaded->getDensity(), 1000.0);
+  EXPECT_DOUBLE_EQ(reloaded->getmu01(), 200000.0);
+  EXPECT_DOUBLE_EQ(reloaded->getmu10(), 3000000.0);
+  EXPECT_DOUBLE_EQ(reloaded->getv1(), 0.4);
+}
+
+TEST(VolumetricMeshGTest, MaterialLinesWithMissingFieldsAreRejected)
+{
+  ScopedTempDir tempDir;
+  const fs::path path = tempDir.path() / "material.veg";
+
+  // complete lines load
+  writeTextFile(path, unitTetVeg("ENU, 1000, 10000000, 0.45"));
+  {
+    TetMesh mesh(path.string().c_str(), VolumetricMesh::ASCII, 0);
+    const VolumetricMesh::ENuMaterial *material = downcastENuMaterial(mesh.getMaterial(0));
+    ASSERT_NE(material, nullptr);
+    EXPECT_DOUBLE_EQ(material->getDensity(), 1000.0);
+    EXPECT_DOUBLE_EQ(material->getE(), 10000000.0);
+    EXPECT_DOUBLE_EQ(material->getNu(), 0.45);
+  }
+  writeTextFile(path, unitTetVeg("MOONEYRIVLIN, 1000, 200000, 3000000, 0.4"));
+  {
+    TetMesh mesh(path.string().c_str(), VolumetricMesh::ASCII, 0);
+    const VolumetricMesh::MooneyRivlinMaterial *material = downcastMooneyRivlinMaterial(mesh.getMaterial(0));
+    ASSERT_NE(material, nullptr);
+    EXPECT_DOUBLE_EQ(material->getv1(), 0.4);
+  }
+
+  // a missing field used to leave the last parameter uninitialized:
+  // "ENU, 1000, 0.45" loaded E = 0.45 and an arbitrary nu
+  for (const char *line : { "ENU, 1000, 0.45", "ENU, 1000", "ENU, 1000, 1e7, abc",
+         "MOONEYRIVLIN, 1000, 200000, 3000000", "MOONEYRIVLIN, 1000, 200000, 3000000 0.4", "MOONEYRIVLIN, 1000" }) {
+    SCOPED_TRACE(line);
+    writeTextFile(path, unitTetVeg(line));
+    EXPECT_ANY_THROW(TetMesh(path.string().c_str(), VolumetricMesh::ASCII, 0));
+  }
+}
