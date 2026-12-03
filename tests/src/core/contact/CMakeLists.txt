@@ -52,3 +52,8 @@ add_executable(embeddedSurfaceFloorPotentialEnergy_gtest embeddedSurfaceFloorPot
 target_link_libraries(embeddedSurfaceFloorPotentialEnergy_gtest PRIVATE GTest::gtest_main contact)
 set_property(TARGET embeddedSurfaceFloorPotentialEnergy_gtest PROPERTY FOLDER "tests/gtest")
 gtest_discover_tests(embeddedSurfaceFloorPotentialEnergy_gtest)
+
+add_executable(triangleMeshContactHandler_gtest triangleMeshContactHandler_gtest.cpp)
+target_link_libraries(triangleMeshContactHandler_gtest PRIVATE GTest::gtest_main contact)
+set_property(TARGET triangleMeshContactHandler_gtest PROPERTY FOLDER "tests/gtest")
+gtest_discover_tests(triangleMeshContactHandler_gtest)

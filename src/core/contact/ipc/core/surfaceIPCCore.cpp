@@ -16,8 +16,10 @@ copyright to Bohan Wang
 
 #include <atomic>
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <stdexcept>
+#include <string>
 
 namespace pgo {
 namespace Contact {
@@ -67,6 +69,15 @@ SurfaceIPCCore &SurfaceIPCCore::operator=(const SurfaceIPCCore &other)
 
 void SurfaceIPCCore::setParameters(const Parameters &params)
 {
+  if (!std::isfinite(params.dhat) || params.dhat <= 0.0)
+    throw std::invalid_argument("SurfaceIPCCore::Parameters::dhat must be finite and positive.");
+  if (!std::isfinite(params.kappa) || params.kappa <= 0.0)
+    throw std::invalid_argument("SurfaceIPCCore::Parameters::kappa must be finite and positive.");
+  if (!std::isfinite(params.eps_ee) || params.eps_ee < 0.0)
+    throw std::invalid_argument("SurfaceIPCCore::Parameters::eps_ee must be finite and non-negative.");
+  if (!std::isfinite(params.slackness) || params.slackness <= 0.0 || params.slackness > 1.0)
+    throw std::invalid_argument("SurfaceIPCCore::Parameters::slackness must be finite and in (0, 1].");
+
   dhat = params.dhat;
   kappa = params.kappa;
   eps_ee = params.eps_ee;
@@ -96,6 +107,19 @@ void SurfaceIPCCore::resetContactMaxStepStats() const
 
 void SurfaceIPCCore::setMesh(const MXd &V, const MXi &F)
 {
+  if (V.cols() != 3 || V.rows() <= 0)
+    throw std::invalid_argument("SurfaceIPCCore mesh vertices must be a non-empty N x 3 matrix.");
+  if (!V.allFinite())
+    throw std::invalid_argument("SurfaceIPCCore mesh vertices must be finite.");
+  if (F.cols() != 3)
+    throw std::invalid_argument("SurfaceIPCCore mesh triangles must be an M x 3 index matrix.");
+  if (F.size() > 0 && (F.minCoeff() < 0 || F.maxCoeff() >= V.rows()))
+    throw std::invalid_argument("SurfaceIPCCore mesh triangles contain an out-of-range vertex index.");
+  for (Eigen::Index fi = 0; fi < F.rows(); ++fi) {
+    if (F(fi, 0) == F(fi, 1) || F(fi, 1) == F(fi, 2) || F(fi, 2) == F(fi, 0))
+      throw std::invalid_argument("SurfaceIPCCore mesh triangles must reference three distinct vertices.");
+  }
+
   topology_.setMesh(V, F);
   invalidatePreparedState();
 }
@@ -131,9 +155,24 @@ bool SurfaceIPCCore::isPreparedFor(EigenSupport::ConstRefVecXd x_surf) const
 void SurfaceIPCCore::prepareForSurfacePositions(EigenSupport::ConstRefVecXd x_surf) const
 {
   Profiling::ScopedProfileSection scopedProfile(SurfaceIPCProfileSections::kPrepareActivePairs);
+  validateSurfaceState(x_surf, "surface positions");
   preparedPositions_ = x_surf;
   findCollisionPairs(preparedPositions_);
   hasPreparedState_ = true;
+}
+
+void SurfaceIPCCore::validateSurfaceState(EigenSupport::ConstRefVecXd x_surf, const char *argumentName) const
+{
+  if (x_surf.size() != topology_.numSurfaceDOFs())
+    throw std::invalid_argument(std::string("SurfaceIPCCore ") + argumentName + " size must equal 3 * numSurfaceVertices.");
+  if (!x_surf.allFinite())
+    throw std::invalid_argument(std::string("SurfaceIPCCore ") + argumentName + " must be finite.");
+}
+
+void SurfaceIPCCore::validateSurfaceGradient(EigenSupport::RefVecXd g_surf) const
+{
+  if (g_surf.size() != topology_.numSurfaceDOFs())
+    throw std::invalid_argument("SurfaceIPCCore gradient size must equal 3 * numSurfaceVertices.");
 }
 
 void SurfaceIPCCore::requirePreparedState() const
@@ -147,27 +186,31 @@ void SurfaceIPCCore::requirePreparedState() const
 // =========================================================================
 double SurfaceIPCCore::computeMaxStepSize(EigenSupport::ConstRefVecXd x, EigenSupport::ConstRefVecXd dx) const
 {
+  validateSurfaceState(x, "surface positions");
+  validateSurfaceState(dx, "surface displacement");
+  // Zero means the step cannot be certified collision-free; do not raise it to
+  // a positive floor, which would let the solver step into contact.
   const double alpha = SurfaceIPCMaxStep().compute(topology_, x, dx, dhat, slackness);
-  const double clampedAlpha = std::max(alpha, 1e-12);
-  updateMinAtomic(minContactFeasibleAlphaThisSolve_, clampedAlpha);
+  updateMinAtomic(minContactFeasibleAlphaThisSolve_, alpha);
 
-  if (clampedAlpha < 1.0) {
+  if (alpha < 1.0) {
     const std::int64_t clampCount = contactClampCount_.fetch_add(1, std::memory_order_relaxed) + 1;
 
-    if (clampedAlpha > 0.0 && clampedAlpha < kSmallContactAlphaWarnThreshold) {
-      SPDLOG_LOGGER_WARN(Logging::lgr(),
+    auto logger = Logging::lgr();
+    if (logger && alpha < kSmallContactAlphaWarnThreshold) {
+      SPDLOG_LOGGER_WARN(logger,
         "IPC contact max step produced small contactFeasibleAlpha={} (contactClampCount={}, slackness={}).",
-        clampedAlpha, clampCount, slackness);
+        alpha, clampCount, slackness);
     }
 
-    if (auto logger = Logging::lgr(); logger && logger->should_log(spdlog::level::trace)) {
+    if (logger && logger->should_log(spdlog::level::trace)) {
       SPDLOG_LOGGER_TRACE(logger,
         "IPC contact clamp: contactFeasibleAlpha={} contactClampCount={} slackness={}.",
-        clampedAlpha, clampCount, slackness);
+        alpha, clampCount, slackness);
     }
   }
 
-  return clampedAlpha;
+  return alpha;
 }
 
 // =========================================================================
@@ -193,6 +236,7 @@ double SurfaceIPCCore::computeEnergyWithPreparedPairs() const
 void SurfaceIPCCore::computeGradient(EigenSupport::ConstRefVecXd pos, EigenSupport::RefVecXd grad) const
 {
   Profiling::ScopedProfileSection scopedProfile(SurfaceIPCProfileSections::kGradient);
+  validateSurfaceGradient(grad);
   prepareForSurfacePositions(pos);
   computeGradientWithPreparedPairs(grad);
 }
@@ -201,6 +245,7 @@ void SurfaceIPCCore::computeGradientWithPreparedPairs(EigenSupport::RefVecXd gra
 {
   Profiling::ScopedProfileSection scopedProfile(SurfaceIPCProfileSections::kPreparedGradient);
   requirePreparedState();
+  validateSurfaceGradient(grad);
   SurfaceIPCBarrierAssembler().computeGradient(preparedPositions_, ptPairs_, eePairs_, topology_.numVerts, dhat, kappa, eps_ee, grad);
 }
 

@@ -238,6 +238,9 @@ TriangleMeshExternalContactHandler::TriangleMeshExternalContactHandler(const std
   SPDLOG_LOGGER_INFO(Logging::lgr(), "  #vtx : {}", vertices.size());
 
   const int embeddingArity = validateEmbeddingArity(vertices, vertexEmbeddingIndices, vertexEmbeddingWeights);
+  // Without an embedding, samples interpolate surface vertices directly.
+  if (embeddingArity == 0 && nDOFs != static_cast<int>(vertices.size()) * 3)
+    throw std::invalid_argument("External contact sampling without an embedding requires nDOFs == 3 * #surface vertices.");
 
   // if embedding weights and indices are given
   if (embeddingArity > 0) {
@@ -299,6 +302,11 @@ TriangleMeshExternalContactHandler::TriangleMeshExternalContactHandler(const std
 
     interpolationMatrix.resize(sampleInfoAndIDs.size() * 3, vertices.size() * 3);
     interpolationMatrix.setFromTriplets(entries.begin(), entries.end());
+  }
+  // one sample per vertex, with sample IDs equal to vertex IDs
+  else {
+    interpolationMatrix.resize(nDOFs, nDOFs);
+    interpolationMatrix.setIdentity();
   }
 
   n3 = (int)vertices.size() * 3;

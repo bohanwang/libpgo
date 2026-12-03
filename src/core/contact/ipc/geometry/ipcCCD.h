@@ -16,6 +16,12 @@ namespace CIPC
 namespace ccd
 {
 
+// Conservative step bound in [0, tMax] for the linear trajectories given by
+// the positions and displacements. tMax means the whole step is certified
+// clear of `thickness`; a smaller value is a safe prefix whose endpoint keeps
+// part of the initial gap. Zero means the input is invalid (non-finite,
+// overflowing) or no positive step can be certified, e.g. the primitives
+// already touch; callers must not round it up.
 double pointTriangleCCD(const EigenSupport::V3d &p, const EigenSupport::V3d &t0,
   const EigenSupport::V3d &t1, const EigenSupport::V3d &t2,
   const EigenSupport::V3d &dp, const EigenSupport::V3d &dt0,

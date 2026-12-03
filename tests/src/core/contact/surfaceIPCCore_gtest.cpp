@@ -5,6 +5,7 @@
 
 #include "testCIPCHelpers.h"
 
+#include <limits>
 #include <stdexcept>
 
 namespace
@@ -66,6 +67,86 @@ TEST(SurfaceIPCCoreGTest, EnergyGradientMatchesFiniteDifference)
     kFDStep);
 
   EXPECT_LT(relativeError(analyticGrad, fdGrad), kGradTol);
+}
+
+TEST(SurfaceIPCCoreGTest, RejectsInvalidParameters)
+{
+  SurfaceIPCCore::Parameters params;
+  SurfaceIPCCore core;
+
+  params.dhat = 0.0;
+  EXPECT_THROW(core.setParameters(params), std::invalid_argument);
+  params.dhat = std::numeric_limits<double>::infinity();
+  EXPECT_THROW(core.setParameters(params), std::invalid_argument);
+  params.dhat = 0.1;
+
+  params.kappa = -1.0;
+  EXPECT_THROW(core.setParameters(params), std::invalid_argument);
+  params.kappa = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_THROW(core.setParameters(params), std::invalid_argument);
+  params.kappa = 1.0;
+
+  params.eps_ee = -1.0;
+  EXPECT_THROW(core.setParameters(params), std::invalid_argument);
+  params.eps_ee = std::numeric_limits<double>::infinity();
+  EXPECT_THROW(core.setParameters(params), std::invalid_argument);
+  params.eps_ee = 0.0;
+
+  params.slackness = 0.0;
+  EXPECT_THROW(core.setParameters(params), std::invalid_argument);
+  params.slackness = 1.1;
+  EXPECT_THROW(core.setParameters(params), std::invalid_argument);
+  params.slackness = 1.0;
+
+  EXPECT_NO_THROW(core.setParameters(params));
+  params.dhat = -1.0;
+  EXPECT_THROW(SurfaceIPCCore{ params }, std::invalid_argument);
+}
+
+TEST(SurfaceIPCCoreGTest, RejectsMalformedMeshAndStateInputs)
+{
+  const auto [V, F] = makeTwoTriangleMesh();
+  SurfaceIPCCore core;
+  // Without a mesh there are no surface DOFs, so any non-empty state is malformed.
+  EXPECT_THROW(core.computeEnergy(ES::VXd::Zero(3)), std::invalid_argument);
+
+  ES::MXd wrongVertexShape(V.rows(), 2);
+  wrongVertexShape.setZero();
+  EXPECT_THROW(core.setMesh(wrongVertexShape, F), std::invalid_argument);
+
+  ES::MXd nonFiniteVertices = V;
+  nonFiniteVertices(0, 0) = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_THROW(core.setMesh(nonFiniteVertices, F), std::invalid_argument);
+
+  ES::MXi wrongTriangleShape(F.rows(), 2);
+  wrongTriangleShape.setZero();
+  EXPECT_THROW(core.setMesh(V, wrongTriangleShape), std::invalid_argument);
+
+  ES::MXi outOfRangeTriangles = F;
+  outOfRangeTriangles(0, 0) = V.rows();
+  EXPECT_THROW(core.setMesh(V, outOfRangeTriangles), std::invalid_argument);
+  outOfRangeTriangles(0, 0) = -1;
+  EXPECT_THROW(core.setMesh(V, outOfRangeTriangles), std::invalid_argument);
+
+  ES::MXi repeatedVertexTriangle = F;
+  repeatedVertexTriangle(0, 2) = repeatedVertexTriangle(0, 0);
+  EXPECT_THROW(core.setMesh(V, repeatedVertexTriangle), std::invalid_argument);
+
+  core.setMesh(V, F);
+  const ES::VXd x = flattenPositions(V);
+  EXPECT_THROW(core.computeEnergy(x.head(x.size() - 1)), std::invalid_argument);
+  ES::VXd nonFiniteState = x;
+  nonFiniteState[0] = std::numeric_limits<double>::infinity();
+  EXPECT_THROW(core.computeEnergy(nonFiniteState), std::invalid_argument);
+  EXPECT_THROW(core.prepareForSurfacePositions(nonFiniteState), std::invalid_argument);
+
+  ES::VXd wrongGradient = ES::VXd::Zero(x.size() - 1);
+  EXPECT_THROW(core.computeGradient(x, wrongGradient), std::invalid_argument);
+  ES::VXd nonFiniteDisplacement = ES::VXd::Zero(x.size());
+  nonFiniteDisplacement[0] = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_THROW(core.computeMaxStepSize(x, nonFiniteDisplacement), std::invalid_argument);
+  EXPECT_THROW(core.computeMaxStepSize(x, ES::VXd::Zero(x.size() + 3)), std::invalid_argument);
+  EXPECT_THROW(core.computeMaxStepSize(nonFiniteState, ES::VXd::Zero(x.size())), std::invalid_argument);
 }
 
 TEST(SurfaceIPCCoreGTest, ProjectedHessianRemainsSymmetricPSDAndTracksFiniteDifference)

@@ -267,6 +267,9 @@ TriangleMeshSelfContactHandler::TriangleMeshSelfContactHandler(const std::vector
   SPDLOG_LOGGER_INFO(Logging::lgr(), "  #vtx: {}", vertices.size());
 
   const int embeddingArity = validateEmbeddingArity(vertices, vertexEmbeddingIndices, vertexEmbeddingWeights);
+  // Without an embedding, samples interpolate surface vertices directly.
+  if (embeddingArity == 0 && nDOFs != static_cast<int>(vertices.size()) * 3)
+    throw std::invalid_argument("Self-contact sampling without an embedding requires nDOFs == 3 * #surface vertices.");
 
   // if embedding weights and indices are given
   if (embeddingArity > 0) {
@@ -326,8 +329,13 @@ TriangleMeshSelfContactHandler::TriangleMeshSelfContactHandler(const std::vector
       }
     });
 
-    interpolationMatrix.resize(sampleInfoAndIDs.size() * 3, vertices.size());
+    interpolationMatrix.resize(sampleInfoAndIDs.size() * 3, nDOFs);
     interpolationMatrix.setFromTriplets(entries.begin(), entries.end());
+  }
+  // one sample per vertex, with sample IDs equal to vertex IDs
+  else {
+    interpolationMatrix.resize(nDOFs, nDOFs);
+    interpolationMatrix.setIdentity();
   }
 
   n3 = (int)vertices.size() * 3;

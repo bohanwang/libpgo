@@ -78,6 +78,8 @@ public:
 private:
   void findCollisionPairs(const VXd &positions) const;
   void requirePreparedState() const;
+  void validateSurfaceState(EigenSupport::ConstRefVecXd x_surf, const char *argumentName) const;
+  void validateSurfaceGradient(EigenSupport::RefVecXd g_surf) const;
 
   static V3d vtx(const VXd &x, int i)
   {
