@@ -353,11 +353,14 @@ ES::V9d SmoothRSEnergy::packMat(const ES::M3d &m) const
   return ES::Mp<const ES::V9d>(m.data());
 }
 
+// x holds this energy's own DOFs (size getNumDOFs()), as for every
+// PotentialEnergy; dofOffsets only places them inside an aggregate such as
+// PotentialEnergies, which gathers them before calling func/gradient/hessian.
 void SmoothRSEnergy::getu(const ES::ConstRefVecXd x, ES::VXd &u) const
 {
   int n3 = tetMesh.numVertices() * 3;
 
-  u = x.segment(dofOffsets, n3);
+  u = x.head(n3);
   if (inputIsPosition) {
     u -= restPositions;
   }
@@ -563,8 +566,10 @@ void SmoothRSEnergy::hessian(EigenSupport::ConstRefVecXd x, EigenSupport::SpMatD
   // (dR/dF G)^T LTL (dR/dF G)
   ES::mm(evaluationBuf->dFG, evaluationBuf->LTLdFG, h1Mapping, evaluationBuf->h3, 1);
 
-  // (dS/dF G)^T LTL (dS/dF G) * coeff0 + (dR/dF G)^T LTL (dR/dF G) * coeff1
-  cblas_daxpy(evaluationBuf->h1.nonZeros(), coeffR, evaluationBuf->h3.valuePtr(), coeffS, evaluationBuf->h1.valuePtr(), 1);
+  // (dS/dF G)^T LTL (dS/dF G) * coeffS + (dR/dF G)^T LTL (dR/dF G) * coeffR
+  // h1 and h3 share one sparsity pattern (both come from h1Mapping)
+  cblas_dscal((int)evaluationBuf->h1.nonZeros(), coeffS, evaluationBuf->h1.valuePtr(), 1);
+  cblas_daxpy((int)evaluationBuf->h1.nonZeros(), coeffR, evaluationBuf->h3.valuePtr(), 1, evaluationBuf->h1.valuePtr(), 1);
 
   // d2E/dF2 G
   ES::mm(d2EdF2_2nd, G, dFGMapping, evaluationBuf->dFG, 0);

@@ -46,6 +46,13 @@ if(TARGET geometryPotentialEnergies)
   gtest_discover_tests(centerOfMassMatchingEnergy_gtest)
 endif()
 
+if(TARGET geometryPotentialEnergies AND TARGET MKL::MKL)
+  add_executable(smoothRSEnergy_gtest smoothRSEnergy_gtest.cpp)
+  target_link_libraries(smoothRSEnergy_gtest PRIVATE GTest::gtest_main geometryPotentialEnergies solidDeformationModel nonlinearOptimization mesh)
+  set_property(TARGET smoothRSEnergy_gtest PROPERTY FOLDER "tests/gtest")
+  gtest_discover_tests(smoothRSEnergy_gtest)
+endif()
+
 add_executable(volumetricMesh_gtest volumetricMesh_gtest.cpp)
 target_link_libraries(volumetricMesh_gtest PRIVATE GTest::gtest_main volumetricMesh)
 set_property(TARGET volumetricMesh_gtest PROPERTY FOLDER "tests/gtest")
