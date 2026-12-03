@@ -23,7 +23,11 @@ class SmoothRSEnergy : public NonlinearOptimization::PotentialEnergy
 {
 public:
   SmoothRSEnergy(const Mesh::TetMeshGeo &tetMesh, const EigenSupport::SpMatD &G, const EigenSupport::SpMatD &L, const double coeffs[2], int isPosition = 1, int dofOffsets = 0);
-  virtual ~SmoothRSEnergy() {}
+  virtual ~SmoothRSEnergy();
+
+  // owns symbolic-multiplication data and MKL handles
+  SmoothRSEnergy(const SmoothRSEnergy &) = delete;
+  SmoothRSEnergy &operator=(const SmoothRSEnergy &) = delete;
 
   virtual double func(EigenSupport::ConstRefVecXd x) const;
   virtual void gradient(EigenSupport::ConstRefVecXd x, EigenSupport::RefVecXd grad) const;
@@ -63,7 +67,7 @@ protected:
   EigenSupport::EntryMap hessMap;
   std::vector<int> allDOFs;
 
-  EigenSupport::SymbolicMmData *dFGMapping, *LTLdFGMapping, *h1Mapping, *h2Mapping;
+  EigenSupport::SymbolicMmData *dFGMapping = nullptr, *LTLdFGMapping = nullptr, *h1Mapping = nullptr, *h2Mapping = nullptr;
   EigenSupport::SpMatI h1ToHess, h2ToHess;
 
   std::shared_ptr<SmoothRSEnergyBuffer> evaluationBuf;

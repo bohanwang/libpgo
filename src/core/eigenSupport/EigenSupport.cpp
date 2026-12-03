@@ -1625,6 +1625,10 @@ EIGEN_SUPPORT_INLINE void pgo::EigenSupport::symbolicMm(const SpMatD &A, const S
     abort();
 
   toEigenMatrix(CM, C, 0);
+
+  mkl_sparse_destroy(CM);
+  mkl_sparse_destroy(BM);
+  mkl_sparse_destroy(AM);
 #else
   if (transpose) {
     C = A.transpose() * B;

@@ -6,10 +6,19 @@
 #include "pgoLogging.h"
 #include "tetMeshGeo.h"
 
+#include <mkl.h>
+
 #include <algorithm>
 #include <memory>
 #include <random>
 #include <vector>
+
+#if defined(__GLIBC__)
+#  include <malloc.h>
+#  if __GLIBC_PREREQ(2, 33)
+#    define LIBPGO_TEST_HAS_MALLINFO2 1
+#  endif
+#endif
 
 namespace
 {
@@ -158,4 +167,43 @@ TEST(SmoothRSEnergyGTest, EvaluatesItsOwnDOFsWhenPlacedAtAnOffset)
   all.gradient(xAll, gAll);
   EXPECT_EQ(gAll.head(offset).norm(), 0.0);
   EXPECT_LT((gAll.segment(offset, n3) - gRef).norm(), 1e-12 * std::max(1.0, gRef.norm()));
+}
+
+TEST(SmoothRSEnergyGTest, DestroyingTheEnergyReleasesItsMemory)
+{
+  pgo::Logging::init();
+  SmoothRSSetup setup(3);
+  const double coeffs[2] = { 1.0, 1.0 };
+
+  auto createAndDestroy = [&]() {
+    SmoothRSEnergy energy(setup.mesh, setup.G, setup.L, coeffs);
+    EXPECT_EQ(energy.getNumDOFs(), setup.mesh.numVertices() * 3);
+  };
+
+#if defined(LIBPGO_TEST_HAS_MALLINFO2)
+  auto heapInUse = []() {
+    struct mallinfo2 info = mallinfo2();
+    return (long long)info.uordblks + (long long)info.hblkhd;
+  };
+#endif
+
+  createAndDestroy();
+  int mklBuffersBefore = 0;
+  const long long mklBytesBefore = mkl_mem_stat(&mklBuffersBefore);
+#if defined(LIBPGO_TEST_HAS_MALLINFO2)
+  const long long heapBefore = heapInUse();
+#endif
+  const int numIterations = 5;
+  for (int i = 0; i < numIterations; i++)
+    createAndDestroy();
+
+  // the four symbolic-multiplication buffers and the
+  // MKL handles used to stay allocated after the energy was destroyed
+  int mklBuffersAfter = 0;
+  const long long mklBytesAfter = mkl_mem_stat(&mklBuffersAfter);
+  EXPECT_LE(mklBuffersAfter - mklBuffersBefore, 5);
+  EXPECT_LT(mklBytesAfter - mklBytesBefore, 100000ll);
+#if defined(LIBPGO_TEST_HAS_MALLINFO2)
+  EXPECT_LT(heapInUse() - heapBefore, 1000000ll);
+#endif
 }

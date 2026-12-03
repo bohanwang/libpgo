@@ -12,6 +12,10 @@
 #  include <dirent.h>
 #endif
 
+#if defined(PGO_HAS_MKL)
+#  include <mkl.h>
+#endif
+
 namespace ES = pgo::EigenSupport;
 
 namespace
@@ -117,5 +121,36 @@ TEST(EigenSupportGTest, SparseMatrixIOErrorsCloseTheFile)
     }
     EXPECT_EQ(countOpenFileDescriptors(), before);
   }
+}
+#endif
+
+#if defined(PGO_HAS_MKL)
+TEST(EigenSupportGTest, SymbolicMultiplicationReleasesItsMKLHandles)
+{
+  ES::SpMatD A = tridiagonal(20000);
+
+  auto multiply = [&](int transpose) {
+    ES::SpMatD C;
+    ES::SymbolicMmData *data = nullptr;
+    ES::symbolicMm(A, A, C, &data, transpose);
+    ASSERT_NE(data, nullptr);
+    ES::destroySymbolicMmData(data);
+  };
+
+  multiply(0);
+  multiply(1);
+
+  int buffersBefore = 0;
+  const long long bytesBefore = mkl_mem_stat(&buffersBefore);
+  for (int i = 0; i < 20; i++) {
+    multiply(0);
+    multiply(1);
+  }
+  int buffersAfter = 0;
+  const long long bytesAfter = mkl_mem_stat(&buffersAfter);
+
+  // each call used to keep about 1.4 MB of MKL memory for the three handles
+  EXPECT_LT(bytesAfter - bytesBefore, 1000000ll);
+  EXPECT_LE(buffersAfter - buffersBefore, 5);
 }
 #endif

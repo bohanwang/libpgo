@@ -66,10 +66,22 @@ struct SmoothRSEnergyBuffer
   SmoothRSEnergyBuffer(int n3, int nele):
     blockTLS(n3, nele) {}
 
+  ~SmoothRSEnergyBuffer()
+  {
+    // the handles wrap the energy's Eigen arrays; destroying them frees only MKL's own data
+    for (sparse_matrix_t m : { LTL9, G, dF }) {
+      if (m)
+        mkl_sparse_destroy(m);
+    }
+  }
+
+  SmoothRSEnergyBuffer(const SmoothRSEnergyBuffer &) = delete;
+  SmoothRSEnergyBuffer &operator=(const SmoothRSEnergyBuffer &) = delete;
+
   tbb::enumerable_thread_specific<SmoothRSEnergyBufferBlock> blockTLS;
   ES::SpMatD dSdFSp, dRdFSp, d2EdF2_2nd, dFG, LTLdFG, h1, h2, h3;
 
-  sparse_matrix_t LTL9, G, dF;
+  sparse_matrix_t LTL9 = nullptr, G = nullptr, dF = nullptr;
   matrix_descr desc;
   // sparse_matrix_t dFG, LTLdFG, h1, h2, dSdF, dRdF;
   // SparseCSR dFGCopy, LTLdFGCopy;
@@ -334,6 +346,14 @@ SmoothRSEnergy::SmoothRSEnergy(const Mesh::TetMeshGeo &tetMesh_, const ES::SpMat
 
   allDOFs.resize(tetMesh.numVertices() * 3);
   std::iota(allDOFs.begin(), allDOFs.end(), dofOffsets);
+}
+
+SmoothRSEnergy::~SmoothRSEnergy()
+{
+  ES::destroySymbolicMmData(dFGMapping);
+  ES::destroySymbolicMmData(LTLdFGMapping);
+  ES::destroySymbolicMmData(h1Mapping);
+  ES::destroySymbolicMmData(h2Mapping);
 }
 
 ES::M3d SmoothRSEnergy::getMat(const ES::VXd &matVec, int ei) const
