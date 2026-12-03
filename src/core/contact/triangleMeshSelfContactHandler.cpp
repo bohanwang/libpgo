@@ -84,6 +84,15 @@ public:
   std::vector<std::tuple<int, double>> sampleTriDepthAll;
   std::vector<int> sampleVisited;
 
+  // A sample near a triangle of a colliding pair, found by handleContactDCD.
+  struct SampleTriangleCandidate
+  {
+    int sampleID;
+    int triangleID;
+    double dist2;
+  };
+  tbb::enumerable_thread_specific<std::vector<SampleTriangleCandidate>> sampleTriangleCandidatesTLS;
+
   std::vector<std::tuple<int, int, double>> sampleTriDepthActive;
 
   std::vector<std::array<int, 2>> contactedPointTrianglePairs;
@@ -388,10 +397,14 @@ void TriangleMeshSelfContactHandler::handleContactDCD(double distThreshold, int 
       sampleVisited.assign(sampleInfoAndIDs.size(), 0);
     }
 
-    memset(sampleVisited.data(), 0, sampleVisited.size() * sizeof(int));
+    // Each colliding pair proposes (sample, triangle, squared distance)
+    // candidates in parallel; the per-sample choice is made afterwards.
+    for (auto &candidates : rd->sampleTriangleCandidatesTLS)
+      candidates.clear();
 
-    // for (size_t ci = 0; ci < collidingTrianglePairs.size(); ci++) {
     tbb::parallel_for(0, (int)collidingTrianglePairs.size(), [&](int ci) {
+      auto &candidates = rd->sampleTriangleCandidatesTLS.local();
+
       int triA = collidingTrianglePairs[ci].triA;
       int triB = collidingTrianglePairs[ci].triB;
 
@@ -413,95 +426,48 @@ void TriangleMeshSelfContactHandler::handleContactDCD(double distThreshold, int 
       ES::V3d nB = (vtxB[1] - vtxB[0]).cross(vtxB[2] - vtxB[0]);
       nB.normalize();
 
-      // for each sample on the triangle B
-      for (int si = 0; si < triangleSamples[triB].size(); si++) {
-        const SampleInfo &sinfo = triangleSamples[triB][si];
-        auto it = sampleIDQueryTable.find(sinfo);
-        PGO_ALOG(it != sampleIDQueryTable.end());
-        int sampleID = it->second;
+      // for each sample on triangle sampleTri, against triangle otherTri
+      auto addCandidates = [&](int sampleTri, int otherTri, const ES::V3d(&vtx)[3], const ES::V3d &n) {
+        for (const SampleInfo &sinfo : triangleSamples[sampleTri]) {
+          auto it = sampleIDQueryTable.find(sinfo);
+          PGO_ALOG(it != sampleIDQueryTable.end());
+          int sampleID = it->second;
 
-        // compute sample position
-        // ES::V3d sampleP = vtxB[0] * sinfo.w[0] + vtxB[1] * sinfo.w[1] + vtxB[2] * sinfo.w[2];
-        ES::V3d sampleP = sampleCurP0.segment<3>(sampleID * 3);
+          ES::V3d sampleP = sampleCurP0.segment<3>(sampleID * 3);
 
-        // if a point is in contact
-        double depth = (sampleP - vtxA[0]).dot(nA);
-
-        // if the point is under the surface or
-        //    above surface but with dist < distThreshold
-        if (depth < distThreshold) {
-          // we find the distance between the point and the triangle
-          const ES::V3d &p = sampleP;
-          const ES::V3d &va = vtxA[0];
-          const ES::V3d &vb = vtxA[1];
-          const ES::V3d &vc = vtxA[2];
-
-          double dist2 = getSquaredDistanceToTriangle(p, va, vb, vc);
-
-          // if we encounter this point before
-          if (sampleVisited[sampleID]) {
-            // if the old one has bigger dist
-            if (std::get<1>(sampleTriDepth[sampleID]) > dist2) {
-              std::get<0>(sampleTriDepth[sampleID]) = triA;
-              std::get<1>(sampleTriDepth[sampleID]) = dist2;
-            }
-
-            //// if the old one has bigger depth
-            // if (itt->second.second > fabs(depth)) {
-            //   itt->second.first = triA;
-            //   itt->second.second = fabs(depth);
-            // }
+          // if the point is under the surface or
+          //    above surface but with dist < distThreshold
+          double depth = (sampleP - vtx[0]).dot(n);
+          if (depth < distThreshold) {
+            // the distance between the point and the triangle
+            double dist2 = getSquaredDistanceToTriangle(sampleP, vtx[0], vtx[1], vtx[2]);
+            candidates.push_back({ sampleID, otherTri, dist2 });
           }
-          else {
-            sampleTriDepth[sampleID] = std::make_tuple(triA, dist2);
-            sampleVisited[sampleID] = 1;
-          }
-        }  // end if depth < 0
-      }
+        }
+      };
 
-      // for each sample on the triangle A
-      for (int si = 0; si < triangleSamples[triA].size(); si++) {
-        const SampleInfo &sinfo = triangleSamples[triA][si];
-        auto it = sampleIDQueryTable.find(sinfo);
-        PGO_ALOG(it != sampleIDQueryTable.end());
-        int sampleID = it->second;
-
-        // compute sample position
-        // ES::V3d sampleP = vtxA[0] * sinfo.w[0] + vtxA[1] * sinfo.w[1] + vtxA[2] * sinfo.w[2];
-        ES::V3d sampleP = sampleCurP0.segment<3>(sampleID * 3);
-
-        // if a point is in contact
-        double depth = (sampleP - vtxB[0]).dot(nB);
-        if (depth < distThreshold) {
-          // we find the distance between the point and the triangle
-          const ES::V3d &p = sampleP;
-          const ES::V3d &va = vtxB[0];
-          const ES::V3d &vb = vtxB[1];
-          const ES::V3d &vc = vtxB[2];
-
-          double dist2 = getSquaredDistanceToTriangle(p, va, vb, vc);
-
-          // if we encounter this point before
-          if (sampleVisited[sampleID]) {
-            // if the old one has bigger depth
-            if (std::get<1>(sampleTriDepth[sampleID]) > dist2) {
-              std::get<0>(sampleTriDepth[sampleID]) = triB;
-              std::get<1>(sampleTriDepth[sampleID]) = dist2;
-            }
-
-            //// if the old one has bigger depth
-            // if (itt->second.second > fabs(depth)) {
-            //   itt->second.first = triB;
-            //   itt->second.second = fabs(depth);
-            // }
-          }
-          else {
-            sampleTriDepth[sampleID] = std::make_tuple(triB, dist2);
-            sampleVisited[sampleID] = 1;
-          }
-        }  // end if depth < 0
-      }
+      addCandidates(triB, triA, vtxA, nA);
+      addCandidates(triA, triB, vtxB, nB);
     });  // end for
+
+    // Keep the closest triangle of each sample. Ties go to the smaller
+    // triangle index, so the choice depends neither on thread scheduling nor
+    // on the order of the colliding pairs.
+    memset(sampleVisited.data(), 0, sampleVisited.size() * sizeof(int));
+    for (const auto &candidates : rd->sampleTriangleCandidatesTLS) {
+      for (const auto &candidate : candidates) {
+        auto &[closestTri, closestDist2] = sampleTriDepth[candidate.sampleID];
+        if (!sampleVisited[candidate.sampleID]) {
+          closestTri = candidate.triangleID;
+          closestDist2 = candidate.dist2;
+          sampleVisited[candidate.sampleID] = 1;
+        }
+        else if (candidate.dist2 < closestDist2 || (candidate.dist2 == closestDist2 && candidate.triangleID < closestTri)) {
+          closestTri = candidate.triangleID;
+          closestDist2 = candidate.dist2;
+        }
+      }
+    }
 
     // gather all samples
     rd->sampleTriDepthActive.clear();

@@ -4,6 +4,9 @@
 #include "triangleMeshExternalContactHandler.h"
 #include "triangleMeshSelfContactHandler.h"
 
+#include <tbb/global_control.h>
+
+#include <array>
 #include <stdexcept>
 #include <vector>
 
@@ -143,4 +146,54 @@ TEST(TriangleMeshContactHandlerGTest, ExternalContactWithoutEmbeddingRejectsMism
 
   EXPECT_THROW(TriangleMeshExternalContactHandler(V, T, n3 + 3, noExternalSurfaces, 1), std::invalid_argument);
   EXPECT_THROW(TriangleMeshExternalContactHandler(V, T, n3 + 3, noExternalSurfaces, 3), std::invalid_argument);
+}
+
+namespace
+{
+// Appends an n x n grid of triangles spanning origin + [0, 1] * du + [0, 1] * dv.
+void appendGrid(std::vector<ES::V3d> &V, std::vector<ES::V3i> &T, int n, const ES::V3d &origin, const ES::V3d &du, const ES::V3d &dv)
+{
+  const int base = static_cast<int>(V.size());
+  for (int j = 0; j <= n; ++j)
+    for (int i = 0; i <= n; ++i)
+      V.push_back(origin + du * (double(i) / n) + dv * (double(j) / n));
+  for (int j = 0; j < n; ++j) {
+    for (int i = 0; i < n; ++i) {
+      const int v00 = base + j * (n + 1) + i, v10 = v00 + 1, v01 = v00 + n + 1, v11 = v01 + 1;
+      T.emplace_back(v00, v10, v11);
+      T.emplace_back(v00, v11, v01);
+    }
+  }
+}
+}  // namespace
+
+TEST(TriangleMeshContactHandlerGTest, SelfContactDCDChoosesTheSameTrianglesOnEveryThreadCount)
+{
+  initializeLogging();
+  // A horizontal sheet pierced by a vertical one; the vertical sheet sits on a
+  // grid line of the horizontal one, so many samples are equally close to two
+  // triangles.
+  std::vector<ES::V3d> V;
+  std::vector<ES::V3i> T;
+  appendGrid(V, T, 12, ES::V3d(0, 0, 0), ES::V3d(1, 0, 0), ES::V3d(0, 1, 0));
+  appendGrid(V, T, 12, ES::V3d(0.04, 0.5, -0.5), ES::V3d(1, 0, 0), ES::V3d(0, 0, 1));
+  const int n3 = static_cast<int>(V.size()) * 3;
+
+  TriangleMeshSelfContactHandler handler(V, T, n3, 3);
+  auto detect = [&]() {
+    handler.execute(V);
+    handler.handleContactDCD(0.0, 100);
+    return handler.getCollidingVtxTriPairs();
+  };
+
+  std::vector<std::array<int, 4>> serial;
+  {
+    tbb::global_control oneThread(tbb::global_control::max_allowed_parallelism, 1);
+    serial = detect();
+  }
+  ASSERT_FALSE(handler.getCollidingTrianglePair().empty());
+  ASSERT_FALSE(serial.empty());
+
+  for (int run = 0; run < 20; ++run)
+    EXPECT_EQ(detect(), serial) << "run " << run;
 }
