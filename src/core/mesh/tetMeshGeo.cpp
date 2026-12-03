@@ -173,7 +173,7 @@ TetMeshGeo::TetMeshGeo(int numVertices, const Vec3d *vertices, std::vector<Vec4i
 
 TetNeighbor::TetNeighbor(const std::vector<Vec4i> &tets):
   nTets(static_cast<int>(tets.size())),
-  tetNbrs(tets.size(), Vec4i(-1))
+  tetNbrs(tets.size(), Vec4i::Constant(-1))
 {
   for (int tetID = 0; tetID < nTets; tetID++) {
     OTetKey tetkey(tets[tetID]);
@@ -216,9 +216,10 @@ std::vector<std::pair<int, OTriKey>> TetNeighbor::findTetBoundaries(int numTets,
     const auto &n = tetNbrs[tetID];
     const auto &t = tets[tetID];
     for (int i = 0; i < 4; i++) {
-      if (n[i] < 0)  // find a bounary
+      if (n[i] < 0)  // the face opposite t[i] is on the boundary; orient it like the tet's own face
       {
-        ret.emplace_back((int)tetID, OTriKey(t[i], t[(i + 1) % 4], t[(i + 2) % 4]));
+        const int *f = OTetKey::tetFaceIndex[i];
+        ret.emplace_back((int)tetID, OTriKey(t[f[0]], t[f[1]], t[f[2]]));
       }
     }
   }

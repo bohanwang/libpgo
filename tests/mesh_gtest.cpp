@@ -685,3 +685,61 @@ TEST(MeshGTest, ORectKeyReverseFlipsTheCycle)
     EXPECT_TRUE(reversed == key);
   }
 }
+
+TEST(MeshGTest, TetBoundaryFacesAreTheUnsharedFacesFacingOutward)
+{
+  const int n = 2;
+  const pgo::Mesh::TetMeshGeo mesh = makeKuhnGrid(n, true);
+  std::vector<pgo::Vec4i> tets;
+  for (int e = 0; e < mesh.numTets(); e++)
+    tets.push_back(mesh.tet(e));
+  const pgo::Mesh::TetNeighbor neighbor(tets);
+
+  // neighbors share the face opposite the corresponding vertex, and know each other
+  int numInteriorFaces = 0;
+  for (int e = 0; e < mesh.numTets(); e++)
+    for (int i = 0; i < 4; i++) {
+      const int nbr = neighbor.getTetNeighbors(e)[i];
+      if (nbr < 0)
+        continue;
+      ASSERT_LT(nbr, mesh.numTets());
+      ASSERT_NE(nbr, e);
+      numInteriorFaces++;
+      int shared = 0;
+      for (int j = 0; j < 4; j++)
+        if (j != i && (tets[nbr].array() == tets[e][j]).any())
+          shared++;
+      EXPECT_EQ(shared, 3) << "tet " << e << " face " << i << " neighbor " << nbr;
+      EXPECT_FALSE((tets[nbr].array() == tets[e][i]).any()) << "tet " << e << " face " << i << " neighbor " << nbr;
+      EXPECT_TRUE((neighbor.getTetNeighbors(nbr).array() == e).any()) << "tet " << e << " neighbor " << nbr;
+    }
+  EXPECT_EQ(numInteriorFaces + 12 * n * n, 4 * mesh.numTets());
+
+  const auto boundary = neighbor.findTetBoundaries(tets);
+
+  // the boundary of the grid is the surface of the cube [0, n]^3: 6 sides of n^2 squares, two triangles each
+  ASSERT_EQ(boundary.size(), static_cast<size_t>(12 * n * n));
+  std::vector<pgo::Mesh::UTriKey> seen;
+  for (const auto &[tetID, face] : boundary) {
+    const Vec3d a = mesh.pos(face[0]), b = mesh.pos(face[1]), c = mesh.pos(face[2]);
+    // the face belongs to the tet it is reported with
+    int opposite = -1;
+    for (int i = 0; i < 4; i++) {
+      const int v = tets[tetID][i];
+      if (v != face[0] && v != face[1] && v != face[2])
+        opposite = v;
+    }
+    ASSERT_GE(opposite, 0) << "face is not a face of tet " << tetID;
+    // it lies on a side of the cube
+    bool onSide = false;
+    for (int axis = 0; axis < 3; axis++)
+      for (double side : { 0.0, double(n) })
+        onSide = onSide || (a[axis] == side && b[axis] == side && c[axis] == side);
+    EXPECT_TRUE(onSide) << "interior face " << face << " of tet " << tetID;
+    // and it faces away from the rest of its tet
+    EXPECT_GT(pgo::Mesh::getTriangleScaledNormal(a, b, c).dot(a - mesh.pos(opposite)), 0.0) << "face " << face << " of tet " << tetID;
+    seen.emplace_back(face[0], face[1], face[2]);
+  }
+  std::sort(seen.begin(), seen.end());
+  EXPECT_TRUE(std::adjacent_find(seen.begin(), seen.end()) == seen.end());
+}
