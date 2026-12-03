@@ -20,6 +20,9 @@ namespace SolidDeformationModel
 {
 class DeformationModelManager;
 
+// g = principal stresses of P - target, three rows per element. The mesh
+// positions start at x[dofOffset]; the elements are evaluated at their rest
+// plastic state (Fp = I) with zero elastic parameters.
 class PrescribedPrincipleStressConstraintFunctions : public NonlinearOptimization::ConstraintFunctions
 {
 public:

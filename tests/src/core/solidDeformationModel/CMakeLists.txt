@@ -45,3 +45,8 @@ add_executable(deformationModelManager_gtest deformationModelManager_gtest.cpp)
 target_link_libraries(deformationModelManager_gtest PRIVATE GTest::gtest_main solidDeformationModel)
 set_property(TARGET deformationModelManager_gtest PROPERTY FOLDER "tests/gtest")
 gtest_discover_tests(deformationModelManager_gtest)
+
+add_executable(prescribedPrincipleStressConstraint_gtest prescribedPrincipleStressConstraint_gtest.cpp)
+target_link_libraries(prescribedPrincipleStressConstraint_gtest PRIVATE GTest::gtest_main solidDeformationModel)
+set_property(TARGET prescribedPrincipleStressConstraint_gtest PROPERTY FOLDER "tests/gtest")
+gtest_discover_tests(prescribedPrincipleStressConstraint_gtest)

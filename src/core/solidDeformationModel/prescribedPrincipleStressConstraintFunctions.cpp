@@ -8,11 +8,32 @@ copyright to USC,MIT,NUS
 #include "deformationModelManager.h"
 #include "simulationMesh.h"
 
+#include "plasticModel3DDeformationGradient.h"
 #include "svdDerivatives.h"
 #include "pgoLogging.h"
 
+#include <cstring>
+
 using namespace pgo;
 using namespace pgo::SolidDeformationModel;
+
+namespace
+{
+// The constraint has no plastic state of its own, so the elements are
+// evaluated at the rest plastic state Fp = I, whatever the plastic model.
+ES::V12d restPlasticParameters(const DeformationModel *fem)
+{
+  const auto *pm = dynamic_cast<const PlasticModel3DDeformationGradient *>(fem->getPlasticModel());
+  PGO_ALOG(pm != nullptr);
+
+  ES::V12d param = ES::V12d::Zero();
+  PGO_ALOG(pm->getNumParameters() <= (int)param.size());
+
+  const ES::M3d I = ES::M3d::Identity();
+  pm->toParam(I.data(), param.data());
+  return param;
+}
+}  // namespace
 
 PrescribedPrincipleStressConstraintFunctions::PrescribedPrincipleStressConstraintFunctions(int nAll, int doff, int numElements, const int *elementIDs, const DeformationModelManager *tmdmm):
   ConstraintFunctions(nAll), dofStart(doff), tetMeshDMM(tmdmm)
@@ -76,8 +97,8 @@ void PrescribedPrincipleStressConstraintFunctions::func(ES::ConstRefVecXd x, ES:
     }
 
     const TetMeshDeformationModel *fem = dynamic_cast<const TetMeshDeformationModel *>(tetMeshDMM->getDeformationModel(eleID));
-    ES::V12d plasticParam, elasticParam;
-    plasticParam.setZero();
+    const ES::V12d plasticParam = restPlasticParameters(fem);
+    ES::V12d elasticParam;
     elasticParam.setZero();
 
     fem->prepareData(localp.data(), plasticParam.data(), elasticParam.data(), elementCacheData[i]);
@@ -108,8 +129,8 @@ void PrescribedPrincipleStressConstraintFunctions::computeForceFromTargetPHat(ES
     }
 
     const TetMeshDeformationModel *fem = dynamic_cast<const TetMeshDeformationModel *>(tetMeshDMM->getDeformationModel(eleID));
-    ES::V12d plasticParam, elasticParam;
-    plasticParam.setZero();
+    const ES::V12d plasticParam = restPlasticParameters(fem);
+    ES::V12d elasticParam;
     elasticParam.setZero();
 
     fem->prepareData(localp.data(), plasticParam.data(), elasticParam.data(), elementCacheData[i]);
@@ -129,7 +150,8 @@ void PrescribedPrincipleStressConstraintFunctions::computeForceFromTargetPHat(ES
     fem->computeForceFromP(elementCacheData[i], P1.data(), f.data());
     for (int j = 0; j < tetMeshDMM->getMesh()->getNumElementVertices(); j++) {
       int vid = tetMeshDMM->getMesh()->getVertexIndex(eleID, j);
-      fext.segment<3>(vid * 3) = f.segment<3>(j * 3);
+      // vertices shared by several elements receive the sum of their forces
+      fext.segment<3>(vid * 3) += f.segment<3>(j * 3);
     }
   }
 }
@@ -138,8 +160,8 @@ double PrescribedPrincipleStressConstraintFunctions::computeSurfaceNormalTractio
 {
   const TetMeshDeformationModel *fem = dynamic_cast<const TetMeshDeformationModel *>(tetMeshDMM->getDeformationModel(eleID));
   DeformationModel::CacheData *cache = fem->allocateCacheData();
-  ES::V12d plasticParam, elasticParam;
-  plasticParam.setZero();
+  const ES::V12d plasticParam = restPlasticParameters(fem);
+  ES::V12d elasticParam;
   elasticParam.setZero();
 
   ES::V18d localp;
@@ -174,8 +196,8 @@ void PrescribedPrincipleStressConstraintFunctions::jacobian(ES::ConstRefVecXd x,
     }
 
     const TetMeshDeformationModel *fem = dynamic_cast<const TetMeshDeformationModel *>(tetMeshDMM->getDeformationModel(eleID));
-    ES::V12d plasticParam, elasticParam;
-    plasticParam.setZero();
+    const ES::V12d plasticParam = restPlasticParameters(fem);
+    ES::V12d elasticParam;
     elasticParam.setZero();
 
     fem->prepareData(localp.data(), plasticParam.data(), elasticParam.data(), elementCacheData[i]);
@@ -216,7 +238,7 @@ void PrescribedPrincipleStressConstraintFunctions::jacobian(ES::ConstRefVecXd x,
         int vid = ci / 3;
         int dof = ci % 3;
 
-        auto it = jacEntries.find(std::make_pair(i * 3 + ri, tetMeshDMM->getMesh()->getVertexIndex(eleID, vid) * 3 + dof));
+        auto it = jacEntries.find(std::make_pair(i * 3 + ri, dofStart + tetMeshDMM->getMesh()->getVertexIndex(eleID, vid) * 3 + dof));
         PGO_ALOG(it != jacEntries.end());
 
         jac.valuePtr()[it->second] = dSdx(ri, ci);
@@ -229,6 +251,8 @@ void PrescribedPrincipleStressConstraintFunctions::jacobian(ES::ConstRefVecXd x,
 // d2g/dx2 = dPdx d2SdP2 dPdx + dSdP d2Pdx2
 void PrescribedPrincipleStressConstraintFunctions::hessian(ES::ConstRefVecXd x, ES::ConstRefVecXd lambda, ES::SpMatD &hess) const
 {
+  memset(hess.valuePtr(), 0, sizeof(double) * hess.nonZeros());
+
   for (int ei = 0; ei < (int)elements.size(); ei++) {
     int eleID = elements[ei];
     ES::V18d localp;
@@ -240,8 +264,8 @@ void PrescribedPrincipleStressConstraintFunctions::hessian(ES::ConstRefVecXd x, 
     }
 
     const TetMeshDeformationModel *fem = dynamic_cast<const TetMeshDeformationModel *>(tetMeshDMM->getDeformationModel(eleID));
-    ES::V12d plasticParam, elasticParam;
-    plasticParam.setZero();
+    const ES::V12d plasticParam = restPlasticParameters(fem);
+    ES::V12d elasticParam;
     elasticParam.setZero();
 
     fem->prepareData(localp.data(), plasticParam.data(), elasticParam.data(), elementCacheData[ei]);
@@ -304,8 +328,8 @@ void PrescribedPrincipleStressConstraintFunctions::hessian(ES::ConstRefVecXd x, 
         int vj = ri / 3;
         int dofj = ri % 3;
 
-        int globalRow = tetMeshDMM->getMesh()->getVertexIndex(eleID, vj) * 3 + dofj;
-        int globalCol = tetMeshDMM->getMesh()->getVertexIndex(eleID, vi) * 3 + dofi;
+        int globalRow = dofStart + tetMeshDMM->getMesh()->getVertexIndex(eleID, vj) * 3 + dofj;
+        int globalCol = dofStart + tetMeshDMM->getMesh()->getVertexIndex(eleID, vi) * 3 + dofi;
 
         auto it = hessEntries.find(std::make_pair(globalRow, globalCol));
         PGO_ALOG(it != hessEntries.end());
