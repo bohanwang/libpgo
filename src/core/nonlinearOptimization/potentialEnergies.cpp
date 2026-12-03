@@ -127,6 +127,18 @@ void PotentialEnergies::mapx(ES::ConstRefVecXd x, const std::vector<int> &dofs, 
   }
 }
 
+void PotentialEnergies::beginIteration(ES::ConstRefVecXd x) const
+{
+  for (size_t i = 0; i < potentialEnergies.size(); i++) {
+    if (energyCoeffs[i] == 0) {
+      continue;
+    }
+
+    mapx(x, energyDOFs[i], buffer->xlocals[i]);
+    potentialEnergies[i]->beginIteration(buffer->xlocals[i]);
+  }
+}
+
 double PotentialEnergies::func(ES::ConstRefVecXd x) const
 {
   double energyAll = 0;

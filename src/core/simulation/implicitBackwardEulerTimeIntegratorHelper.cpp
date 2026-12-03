@@ -28,6 +28,12 @@ ImplicitBackwardEulerEnergy::ImplicitBackwardEulerEnergy(ImplicitBackwardEulerTi
 {
 }
 
+void ImplicitBackwardEulerEnergy::beginIteration(ES::ConstRefVecXd x) const
+{
+  for (size_t i = 0; i < intg->implicitModelsAll.size(); i++)
+    intg->implicitModelsAll[i]->beginIteration(x);
+}
+
 double ImplicitBackwardEulerEnergy::func(ES::ConstRefVecXd x) const
 {
   // x is u (the full position); the inertial quadratic is evaluated in

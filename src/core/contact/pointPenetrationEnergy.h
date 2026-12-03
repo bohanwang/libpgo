@@ -45,8 +45,13 @@ public:
 
   virtual double computeMaxStepSize(EigenSupport::ConstRefVecXd x, EigenSupport::ConstRefVecXd dx) const override { return 1.0; }
 
+  // Freezes the normal force that scales friction at x; see frictionNormalForce().
+  virtual void beginIteration(EigenSupport::ConstRefVecXd x) const override;
+
 protected:
   bool isInside(const EigenSupport::V3d &p, const EigenSupport::V3d p0, const EigenSupport::V3d n) const;
+  EigenSupport::V3d samplePosition(EigenSupport::ConstRefVecXd u, int ci, const PosFunction &f) const;
+  bool frictionNormalForce(int ci, bool inside, double proj, const EigenSupport::V3d &n, double &fNormal) const;
 
   double frictionPotential(const EigenSupport::V3d &x, const EigenSupport::V3d &xlast, const EigenSupport::V3d &n, double eps, double timestep) const;
   void frictionPotentialGradient(const EigenSupport::V3d &x, const EigenSupport::V3d &xlast, const EigenSupport::V3d &n, double eps, double timestep, EigenSupport::V3d &grad) const;
@@ -80,6 +85,9 @@ protected:
   EigenSupport::EntryMap hessianEntryMap;
 
   PointPenetrationEnergyBuffer *buf;
+
+  // Normal force per contact frozen by beginIteration(); empty until then.
+  mutable std::vector<double> laggedNormalForces;
 };
 
 }  // namespace Contact

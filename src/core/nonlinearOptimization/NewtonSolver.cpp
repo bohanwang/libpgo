@@ -138,6 +138,7 @@ int NewtonSolver::solve(double *x_, int numIter, double epsilon, int verbose)
   for (size_t i = 0; i < fixedDOFs.size(); i++) {
     x[fixedDOFs[i]] = fixedValues[i];
   }
+  energy->beginIteration(x);
 
   int printGap = 10;
   if (verbose == 2) {
@@ -165,6 +166,9 @@ int NewtonSolver::solve(double *x_, int numIter, double epsilon, int verbose)
     if (verbose >= 2 && iter % printGap == 0)
       std::cout << "    Iter=" << iter << std::endl;
 
+    // Lagged quantities are refreshed at the iterate and stay fixed for
+    // this iteration's line search.
+    energy->beginIteration(x);
     double eng = energy->func(x);
 
     // we solve f(x_i) + K(x_i) deltax = 0
@@ -466,6 +470,7 @@ int NewtonSolver::solve(double *x_, int numIter, double epsilon, int verbose)
   // The status describes the returned state, so the gradient is evaluated
   // there, including after a tiny step or the last allowed iteration.
   const Eigen::Map<const ES::VXd> xFinal(x_, energy->getNumDOFs());
+  energy->beginIteration(xFinal);
   grad.setZero();
   energy->gradient(xFinal, grad);
   filterVector(grad);

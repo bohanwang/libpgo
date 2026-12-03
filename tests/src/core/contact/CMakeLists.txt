@@ -57,3 +57,8 @@ add_executable(triangleMeshContactHandler_gtest triangleMeshContactHandler_gtest
 target_link_libraries(triangleMeshContactHandler_gtest PRIVATE GTest::gtest_main contact)
 set_property(TARGET triangleMeshContactHandler_gtest PROPERTY FOLDER "tests/gtest")
 gtest_discover_tests(triangleMeshContactHandler_gtest)
+
+add_executable(contactFriction_gtest contactFriction_gtest.cpp)
+target_link_libraries(contactFriction_gtest PRIVATE GTest::gtest_main contact)
+set_property(TARGET contactFriction_gtest PROPERTY FOLDER "tests/gtest")
+gtest_discover_tests(contactFriction_gtest)

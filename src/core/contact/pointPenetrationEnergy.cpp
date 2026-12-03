@@ -149,26 +149,19 @@ void PointPenetrationEnergy::frictionPotentialHessian(const ES::V3d &x, const ES
   double d = r.norm();
   double k = eps * timestep;
 
-  ES::M3d hess_r;
-  ES::V3d dddr = r / d;
-  ES::M3d d2ddr2 = ES::M3d::Identity() / d - (1.0 / (d * d * d)) * (r * r.transpose());
-  if (dddr.hasNaN()) {
-    dddr.setZero();
-  }
-
-  if (d2ddr2.hasNaN()) {
-    d2ddr2.setZero();
-  }
-
+  ES::M3d hess_r = ES::M3d::Zero();
   if (d < k) {
-    double dEdd = -d * d / (k * k) + 2.0 * d / k;
-    double d2Edd2 = -2.0 * d / (k * k) + 2.0 / k;
-    hess_r = d2Edd2 * (dddr * dddr.transpose()) + dEdd * d2ddr2;
+    // E = -d^3 / (3k^2) + d^2 / k + k / 3 has grad_r E = (2/k - d/k^2) r, so
+    // hess_r E = (2/k - d/k^2) I - r r^T / (k^2 d). Written this way it stays
+    // finite at r = 0, where it tends to 2/k I (x == xlast at the first
+    // Newton iterate); the chain-rule form divides by d there.
+    hess_r = (2.0 / k - d / (k * k)) * ES::M3d::Identity();
+    if (d > 0)
+      hess_r -= (1.0 / (k * k * d)) * (r * r.transpose());
   }
-  else {
-    double dEdd = 1.0;
-    double d2Edd2 = 0.0;
-    hess_r = d2Edd2 * (dddr * dddr.transpose()) + dEdd * d2ddr2;
+  else if (d > 0) {
+    // E = d
+    hess_r = ES::M3d::Identity() / d - (1.0 / (d * d * d)) * (r * r.transpose());
   }
 
   if (1) {
@@ -179,6 +172,63 @@ void PointPenetrationEnergy::frictionPotentialHessian(const ES::V3d &x, const ES
   }
 
   hess = InnT * hess_r * InnT;
+}
+
+ES::V3d PointPenetrationEnergy::samplePosition(ES::ConstRefVecXd u, int ci, const PosFunction &f) const
+{
+  ES::V3d p;
+  p.setZero();
+  for (int vi = 0; vi < (int)barycentricIdx[ci].size(); vi++) {
+    int vid = barycentricIdx[ci][vi];
+    ES::V3d pp;
+    f(u.segment<3>(vid * 3), pp, vid * 3);
+
+    p += pp * barycentricWeights[ci][vi];
+  }
+
+  return p;
+}
+
+// Friction is mu * f_n * E_f(x). Its gradient and hessian treat f_n as a
+// constant, which matches func only if f_n does not depend on x, so f_n is the
+// normal force at the iterate passed to beginIteration(); friction then acts
+// on the contacts that penetrate there. NewtonSolver refreshes it every
+// iteration, so a converged state is a root of the gradient with f_n(x).
+// Without beginIteration(), f_n is evaluated at the current x as before.
+bool PointPenetrationEnergy::frictionNormalForce(int ci, bool inside, double proj, const ES::V3d &n, double &fNormal) const
+{
+  fNormal = 0;
+  if (!(frictionCoeff > 0 && frictionContactForceMag > 0))
+    return false;
+
+  if (laggedNormalForces.size() == (size_t)numPoints)
+    fNormal = laggedNormalForces[ci];
+  else if (inside)
+    fNormal = (n * proj * constraintCoeffs[ci]).norm();
+
+  return fNormal > 0;
+}
+
+void PointPenetrationEnergy::beginIteration(ES::ConstRefVecXd u) const
+{
+  if (!(useNormal && frictionCoeff > 0 && frictionContactForceMag > 0)) {
+    laggedNormalForces.clear();
+    return;
+  }
+
+  laggedNormalForces.assign(numPoints, 0.0);
+  tbb::parallel_for(
+    0, numPoints, [&](int ci) {
+      if (std::abs(constraintCoeffs[ci]) < 1e-9)
+        return;
+
+      ES::V3d n = ES::Mp<const ES::V3d>(constraintNormals + ci * 3);
+      ES::V3d p0 = ES::Mp<const ES::V3d>(constraintTargetPositions + ci * 3);
+      ES::V3d p = samplePosition(u, ci, posFunc);
+
+      if ((checkPenetration && isInside(p, p0, n)) || checkPenetration == 0)
+        laggedNormalForces[ci] = (n * (p - p0).dot(n) * constraintCoeffs[ci]).norm(); },
+    tbb::static_partitioner());
 }
 
 // E = (n^T (sum w_i (restp + u) - tgtp))^2 * 0.5
@@ -211,31 +261,22 @@ double PointPenetrationEnergy::func(ES::ConstRefVecXd u) const
       double &energyLocal = buf->energyTLS.local();
 
       if (useNormal) {
-        if ((checkPenetration && isInside(p, p0, n)) || checkPenetration == 0) {
-          double proj = (p - p0).dot(n);
+        const bool inside = (checkPenetration && isInside(p, p0, n)) || checkPenetration == 0;
+        const double proj = (p - p0).dot(n);
+        if (inside) {
           energyLocal += proj * proj * 0.5 * constraintCoeffs[ci];
 
           if (std::abs(proj) > 2e-3)
             deepPenetration = 1;
+        }
 
-          if (frictionCoeff > 0 && frictionContactForceMag > 0) {
-            ES::V3d fnow = n * proj * constraintCoeffs[ci];
-            double f_normal = fnow.norm();
+        double f_normal = 0;
+        if (frictionNormalForce(ci, inside, proj, n, f_normal)) {
+          ES::V3d plast = samplePosition(u, ci, lastPosFunc);
 
-            ES::V3d plast;
-            plast.setZero();
-            for (int vi = 0; vi < (int)barycentricIdx[ci].size(); vi++) {
-              int vid = barycentricIdx[ci][vi];
-              ES::V3d pp;
-              lastPosFunc(u.segment<3>(vid * 3), pp, vid * 3);
-
-              plast += pp * barycentricWeights[ci][vi];
-            }
-
-            double frictionEnergy = frictionPotential(p, plast, n, eps, timestep);
-            frictionEnergy *= frictionContactForceMag * frictionCoeff * f_normal;
-            energyLocal += frictionEnergy;
-          }
+          double frictionEnergy = frictionPotential(p, plast, n, eps, timestep);
+          frictionEnergy *= frictionContactForceMag * frictionCoeff * f_normal;
+          energyLocal += frictionEnergy;
         }
       }
       else {
@@ -280,31 +321,22 @@ void PointPenetrationEnergy::gradient(ES::ConstRefVecXd u, ES::RefVecXd grad) co
       ES::V3d diff = p - p0;
 
       if (useNormal) {
-        if ((checkPenetration && isInside(p, p0, n)) || checkPenetration == 0) {
-          double proj = diff.dot(n);
-          ES::V3d gradSample = n * proj * constraintCoeffs[ci];
+        const bool inside = (checkPenetration && isInside(p, p0, n)) || checkPenetration == 0;
+        const double proj = diff.dot(n);
+        double f_normal = 0;
+        const bool friction = frictionNormalForce(ci, inside, proj, n, f_normal);
+        if (inside || friction) {
+          ES::V3d gradSample = ES::V3d::Zero();
+          if (inside)
+            gradSample = n * proj * constraintCoeffs[ci];
 
-          if (frictionCoeff > 0 && frictionContactForceMag > 0) {
-            double f_normal = gradSample.norm();
+          if (friction) {
+            ES::V3d plast = samplePosition(u, ci, lastPosFunc);
 
-            ES::V3d plast;
-            plast.setZero();
-            for (int vi = 0; vi < (int)barycentricIdx[ci].size(); vi++) {
-              int vid = barycentricIdx[ci][vi];
-              ES::V3d pp;
-              lastPosFunc(u.segment<3>(vid * 3), pp, vid * 3);
-
-              plast += pp * barycentricWeights[ci][vi];
-            }
-
+            // f_normal is constant within the iteration (see frictionNormalForce)
             ES::V3d gradFric;
             frictionPotentialGradient(p, plast, n, eps, timestep, gradFric);
             gradFric *= frictionContactForceMag * frictionCoeff * f_normal;
-
-            // ES::V3d gradFric2;
-            // double frictionEnergy = frictionPotential(p, plast, n, eps, timestep);
-            // gradFric2 = frictionEnergy * frictionContactForceMag * frictionCoeff * n * constraintCoeffs[ci];
-            // gradSample += gradFric + gradFric2;
             gradSample += gradFric;
 
             if (saveDebugInfo) {
@@ -436,48 +468,34 @@ void PointPenetrationEnergy::hessian(ES::ConstRefVecXd u, ES::SpMatD &hess) cons
           p += pp * barycentricWeights[ci][vi];
         }
 
-        bool keep = false;
-        if ((checkPenetration && isInside(p, p0, n)) || checkPenetration == 0) {
-          keep = true;
-        }
+        const bool inside = (checkPenetration && isInside(p, p0, n)) || checkPenetration == 0;
+        const double proj = (p - p0).dot(n);
+        double f_normal = 0;
+        const bool friction = useNormal && frictionNormalForce(ci, inside, proj, n, f_normal);
 
-        if (keep == false)
+        if (!inside && !friction)
           return;
 
-        ES::M3d nnT;
-        if (useNormal == 0) {
-          nnT = ES::M3d::Identity() * constraintCoeffs[ci];
-        }
-        else {
-          nnT = ES::tensorProduct(n, n) * constraintCoeffs[ci];
-        }
-
-        if (frictionCoeff > 0 && frictionContactForceMag > 0) {
-          double proj = (p - p0).dot(n);
-          ES::V3d fnow = n * proj * constraintCoeffs[ci];
-          double f_normal = fnow.norm();
-
-          ES::V3d plast;
-          plast.setZero();
-          for (int vi = 0; vi < (int)barycentricIdx[ci].size(); vi++) {
-            int vid = barycentricIdx[ci][vi];
-            ES::V3d pp;
-            lastPosFunc(u.segment<3>(vid * 3), pp, vid * 3);
-
-            plast += pp * barycentricWeights[ci][vi];
+        ES::M3d nnT = ES::M3d::Zero();
+        if (inside) {
+          if (useNormal == 0) {
+            nnT = ES::M3d::Identity() * constraintCoeffs[ci];
           }
+          else {
+            nnT = ES::tensorProduct(n, n) * constraintCoeffs[ci];
+          }
+        }
 
+        if (friction) {
+          ES::V3d plast = samplePosition(u, ci, lastPosFunc);
+
+          // f_normal is constant within the iteration (see frictionNormalForce),
+          // so this is the exact hessian of the friction term
           ES::M3d hessFric;
           frictionPotentialHessian(p, plast, n, eps, timestep, hessFric);
           hessFric *= frictionContactForceMag * frictionCoeff * f_normal;
 
-          // ES::V3d gradFric;
-          // frictionPotentialGradient(p, plast, n, eps, timestep, gradFric);
-
-          // ES::M3d hessFric2 = ES::tensorProduct(gradFric, n) * frictionContactForceMag * frictionCoeff* constraintCoeffs[ci];
-          // ES::M3d hessFric3 = ES::tensorProduct(n, gradFric) * frictionContactForceMag * frictionCoeff* constraintCoeffs[ci];
-
-          nnT += hessFric; // + hessFric2 + hessFric3;
+          nnT += hessFric;
         }
 
         for (int vi = 0; vi < (int)barycentricIdx[ci].size(); vi++) {

@@ -52,6 +52,7 @@ public:
   virtual void hessianDirect(EigenSupport::ConstRefVecXd x, EigenSupport::SpMatD &hess) const override;
 
   virtual double computeMaxStepSize(EigenSupport::ConstRefVecXd x, EigenSupport::ConstRefVecXd dx) const override;
+  virtual void beginIteration(EigenSupport::ConstRefVecXd x) const override;
 
   void printEnergy(EigenSupport::ConstRefVecXd x) const;
 

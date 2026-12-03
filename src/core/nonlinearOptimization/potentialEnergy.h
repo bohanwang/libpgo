@@ -40,6 +40,13 @@ public:
   virtual int isHessianTopologyFixed() const { return 1; }
 
   virtual double computeMaxStepSize(EigenSupport::ConstRefVecXd x, EigenSupport::ConstRefVecXd dx) const = 0;
+
+  // NewtonSolver calls this with the current iterate at the start of every
+  // iteration and before it evaluates the returned state. Energies that lag a
+  // quantity (e.g. the normal force scaling friction) refresh it here and keep
+  // it fixed for the line search, so func, gradient and hessian stay
+  // consistent within the iteration. The default does nothing.
+  virtual void beginIteration(EigenSupport::ConstRefVecXd) const {}
   virtual void resetSolveMaxStepStats() const {}
   virtual void recordLineSearchStepDiagnostics(
     double,

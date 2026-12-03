@@ -61,6 +61,9 @@ public:
 
   virtual double computeMaxStepSize(EigenSupport::ConstRefVecXd x, EigenSupport::ConstRefVecXd dx) const override { return 1.0; }
 
+  // Freezes the normal force that scales friction at x; see frictionNormalForce().
+  virtual void beginIteration(EigenSupport::ConstRefVecXd x) const override;
+
   void computeClosestPosition(const double *const x);
 
   const EigenSupport::VXd &getFrictionForce() const { return ff; };
@@ -71,6 +74,8 @@ public:
 
 protected:
   std::tuple<bool, int> checkContact(EigenSupport::ConstRefVecXd x, int pi, EigenSupport::V12d &xlocal, int checkNeighboringTriangles) const;
+  bool frictionNormalForce(int pi, bool inContact, const EigenSupport::V12d &xlocal, double &fc) const;
+  void updateRuntimeSurfaces(EigenSupport::ConstRefVecXd x) const;
 
   EigenSupport::V3d computePosition(EigenSupport::ConstRefVecXd x, int objID, int vid) const;
   EigenSupport::V3d computeLastPosition(EigenSupport::ConstRefVecXd x, int objID, int vid) const;
@@ -101,6 +106,8 @@ protected:
   std::vector<std::vector<int>> neighboringTriangles;
   std::vector<double> contactForceMags;
   mutable EigenSupport::VXd fn, ff;
+  // Normal force per pair frozen by beginIteration(); empty until then.
+  mutable std::vector<double> laggedNormalForces;
   mutable double eng_fn = 0, eng_ff = 0;
 
   EigenSupport::EigenArray<EigenSupport::M12d> hessianBlocks;

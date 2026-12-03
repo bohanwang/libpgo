@@ -29,6 +29,12 @@ TRBDF2TimeIntegratorEnergy::TRBDF2TimeIntegratorEnergy(TRBDF2TimeIntegrator *int
 {
 }
 
+void TRBDF2TimeIntegratorEnergy::beginIteration(ES::ConstRefVecXd x) const
+{
+  for (size_t i = 0; i < intg->implicitModelsAll.size(); i++)
+    intg->implicitModelsAll[i]->beginIteration(x);
+}
+
 double TRBDF2TimeIntegratorEnergy::func(ES::ConstRefVecXd x) const
 {
   // x is u (the full position), not du

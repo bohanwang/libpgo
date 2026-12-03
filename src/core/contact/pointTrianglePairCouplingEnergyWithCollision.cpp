@@ -393,26 +393,19 @@ void PointTrianglePairCouplingEnergyWithCollision::frictionPotentialHessian(cons
   double d = r.norm();
   double k = eps * timestep;
 
-  ES::M3d hess_r;
-  ES::V3d dddr = r / d;
-  ES::M3d d2ddr2 = ES::M3d::Identity() / d - (1.0 / (d * d * d)) * (r * r.transpose());
-  if (dddr.hasNaN()) {
-    dddr.setZero();
-  }
-
-  if (d2ddr2.hasNaN()) {
-    d2ddr2.setZero();
-  }
-
+  ES::M3d hess_r = ES::M3d::Zero();
   if (d < k) {
-    double dEdd = -d * d / (k * k) + 2.0 * d / k;
-    double d2Edd2 = -2.0 * d / (k * k) + 2.0 / k;
-    hess_r = d2Edd2 * (dddr * dddr.transpose()) + dEdd * d2ddr2;
+    // E = -d^3 / (3k^2) + d^2 / k + k / 3 has grad_r E = (2/k - d/k^2) r, so
+    // hess_r E = (2/k - d/k^2) I - r r^T / (k^2 d). Written this way it stays
+    // finite at r = 0, where it tends to 2/k I (x == xlast at the first
+    // Newton iterate); the chain-rule form divides by d there.
+    hess_r = (2.0 / k - d / (k * k)) * ES::M3d::Identity();
+    if (d > 0)
+      hess_r -= (1.0 / (k * k * d)) * (r * r.transpose());
   }
-  else {
-    double dEdd = 1.0;
-    double d2Edd2 = 0.0;
-    hess_r = d2Edd2 * (dddr * dddr.transpose()) + dEdd * d2ddr2;
+  else if (d > 0) {
+    // E = d
+    hess_r = ES::M3d::Identity() / d - (1.0 / (d * d * d)) * (r * r.transpose());
   }
 
   /*
@@ -442,6 +435,60 @@ void PointTrianglePairCouplingEnergyWithCollision::frictionPotentialHessian(cons
   }
 
   hess = W.transpose() * hess_r * W;
+}
+
+void PointTrianglePairCouplingEnergyWithCollision::updateRuntimeSurfaces(ES::ConstRefVecXd x) const
+{
+  tbb::parallel_for(0, numObjects, [&](int mi) {
+    tbb::parallel_for(0, buf->surfaceMeshesRuntime[mi].numVertices(), [&](int vi) {
+      int sampleID = vertexIDToSampleIDs[mi][vi];
+      ES::V3d p = computePosition(x, mi, sampleID);
+      buf->surfaceMeshesRuntime[mi].pos(vi) = p;
+    });
+    buf->surfaceNormals[mi].updateVertexPositions(buf->surfaceMeshesRuntime[mi]);
+  });
+}
+
+// Friction is mu * fc * E_f(x). Its gradient and hessian treat fc as a
+// constant, which matches func only if fc does not depend on x, so fc is the
+// contact force at the iterate passed to beginIteration(); friction then acts
+// on the pairs in contact there. NewtonSolver refreshes it every iteration,
+// so a converged state is a root of the gradient with fc(x). Without
+// beginIteration(), fc is evaluated at the current x as before.
+bool PointTrianglePairCouplingEnergyWithCollision::frictionNormalForce(int pi, bool inContact, const ES::V12d &xlocal, double &fc) const
+{
+  fc = 0;
+  if (!(frictionContactForceMag > 0 && frictionCoeff > 0))
+    return false;
+
+  if (laggedNormalForces.size() == (size_t)numPairs)
+    fc = laggedNormalForces[pi];
+  else if (inContact)
+    fc = (hessianBlocks[pi] * xlocal + gradientBlocks[pi]).head<3>().norm() * coeff;
+
+  return fc > 0;
+}
+
+void PointTrianglePairCouplingEnergyWithCollision::beginIteration(ES::ConstRefVecXd x) const
+{
+  if (!(frictionContactForceMag > 0 && frictionCoeff > 0) || buf == nullptr ||
+    hessianBlocks.size() != (size_t)numPairs || contactStatus.size() != (size_t)numPairs) {
+    laggedNormalForces.clear();
+    return;
+  }
+
+  // checkContact reads the runtime surfaces
+  updateRuntimeSurfaces(x);
+
+  laggedNormalForces.assign(numPairs, 0.0);
+  tbb::parallel_for(0, numPairs, [&](int pi) {
+    if (contactStatus[pi] == 0)
+      return;
+
+    ES::V12d xlocal;
+    if (std::get<0>(checkContact(x, pi, xlocal, 1)))
+      laggedNormalForces[pi] = (hessianBlocks[pi] * xlocal + gradientBlocks[pi]).head<3>().norm() * coeff;
+  });
 }
 
 double PointTrianglePairCouplingEnergyWithCollision::func(ES::ConstRefVecXd x) const
@@ -482,8 +529,10 @@ double PointTrianglePairCouplingEnergyWithCollision::func(ES::ConstRefVecXd x) c
     bool inContact = false;
 
     inContact = std::get<0>(checkContact(x, pi, xlocal, 1));
+    double fc = 0;
+    const bool friction = frictionNormalForce(pi, inContact, xlocal, fc);
 
-    if (inContact == false)
+    if (inContact == false && friction == false)
       return;
 
     // for (int vi = 0; vi < 4; vi++) {
@@ -492,16 +541,14 @@ double PointTrianglePairCouplingEnergyWithCollision::func(ES::ConstRefVecXd x) c
 
     double eng = 0;
     double eng_fc = 0, eng_ff = 0;
-    eng = (xlocal.dot(hessianBlocks[pi] * xlocal) * 0.5 + gradientBlocks[pi].dot(xlocal)) * coeff;
+    if (inContact)
+      eng = (xlocal.dot(hessianBlocks[pi] * xlocal) * 0.5 + gradientBlocks[pi].dot(xlocal)) * coeff;
 
     eng_fc = eng;
 
     // friction forces
     // const dual2nd x[12], const ES::V12d &xlast, const ES::V3d &n, const ES::V3d &w, double eps, double timestep
-    if (frictionCoeff > 0 && frictionContactForceMag > 0) {
-      ES::V12d fnow = hessianBlocks[pi] * xlocal + gradientBlocks[pi];
-      double fc = fnow.head<3>().norm() * coeff;
-      // double fc = contactForceMags[pi] * coeff;
+    if (friction) {
 
       ES::V12d xlast;
       for (int j = 0; j < 4; j++) {
@@ -588,11 +635,15 @@ void PointTrianglePairCouplingEnergyWithCollision::gradient(ES::ConstRefVecXd x,
     std::array<int, 4> sids = pointTrianglePairs[pi];
 
     inContact = std::get<0>(checkContact(x, pi, xlocal, 1));
-    if (inContact == false)
+    double fc = 0;
+    const bool friction = frictionNormalForce(pi, inContact, xlocal, fc);
+    if (inContact == false && friction == false)
       return;
 
     ES::V12d dE_dsamplex, fnlocal, fflocal;
-    dE_dsamplex = hessianBlocks[pi] * xlocal + gradientBlocks[pi];
+    dE_dsamplex.setZero();
+    if (inContact)
+      dE_dsamplex = hessianBlocks[pi] * xlocal + gradientBlocks[pi];
 
     dE_dsamplex *= coeff;
     fnlocal = dE_dsamplex;
@@ -601,10 +652,7 @@ void PointTrianglePairCouplingEnergyWithCollision::gradient(ES::ConstRefVecXd x,
     fflocal.setZero();
 
     // friction
-    if (frictionContactForceMag > 0 && frictionCoeff > 0) {
-      ES::V12d fnow = hessianBlocks[pi] * xlocal + gradientBlocks[pi];
-      double fc = fnow.head<3>().norm() * coeff;
-      // double fc = contactForceMags[pi] * coeff;
+    if (friction) {
 
       ES::V12d xlast;
       for (int j = 0; j < 4; j++) {
@@ -676,20 +724,20 @@ void PointTrianglePairCouplingEnergyWithCollision::hessian(ES::ConstRefVecXd x, 
     std::array<int, 4> sids = pointTrianglePairs[pi];
 
     inContact = std::get<0>(checkContact(x, pi, xlocal, 1));
+    double fc = 0;
+    const bool friction = frictionNormalForce(pi, inContact, xlocal, fc);
 
-    if (inContact == false)
+    if (inContact == false && friction == false)
       return;
 
-    ES::M12d K;
-
-    K = hessianBlocks[pi];
-    K *= coeff;
+    ES::M12d K = ES::M12d::Zero();
+    if (inContact) {
+      K = hessianBlocks[pi];
+      K *= coeff;
+    }
 
     // friction
-    if (frictionContactForceMag > 0 && frictionCoeff > 0) {
-      ES::V12d fnow = hessianBlocks[pi] * xlocal + gradientBlocks[pi];
-      double fc = fnow.head<3>().norm() * coeff;
-      // double fc = contactForceMags[pi] * coeff;
+    if (friction) {
 
       ES::V12d xlast;
       for (int j = 0; j < 4; j++) {

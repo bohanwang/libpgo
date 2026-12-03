@@ -27,6 +27,7 @@ public:
 
   virtual double computeMaxStepSize(EigenSupport::ConstRefVecXd x, EigenSupport::ConstRefVecXd dx) const override;
   virtual void resetSolveMaxStepStats() const override;
+  virtual void beginIteration(EigenSupport::ConstRefVecXd x) const override;
   virtual void recordLineSearchStepDiagnostics(
     double feasibleAlpha,
     double lineSearchAlpha,
