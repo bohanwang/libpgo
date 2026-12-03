@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -456,4 +457,74 @@ TEST(PgoCTest, SparseMatricesReportTheirSizeForConjugateMv)
   pgo_destroy_sparse_matrix(gradient);
   pgo_destroy_sparse_matrix(laplacian);
   pgo_destroy_tetmeshgeo(tetmesh);
+}
+
+namespace
+{
+std::vector<std::array<double, 3>> readObjVertices(const fs::path &path)
+{
+  std::vector<std::array<double, 3>> vertices;
+  std::ifstream in(path);
+  std::string line;
+  while (std::getline(in, line)) {
+    std::array<double, 3> p;
+    if (std::sscanf(line.c_str(), "v %lf %lf %lf", &p[0], &p[1], &p[2]) == 3)
+      vertices.push_back(p);
+  }
+  return vertices;
+}
+}  // namespace
+
+// The surface mesh is scaled by `scale` for the solve; the static result,
+// like the dynamic frames, is written back in the input units.
+TEST(PgoCTest, RunSimFromConfigWritesTheStaticResultInTheInputUnits)
+{
+  pgo_init();
+
+  ScopedTempDir tempDir;
+  // every vertex attached in place and no gravity: the solution is the rest pose
+  auto tetmesh = pgo_create_tetmeshgeo_from_file(const_cast<char *>(kTetBoxVegPath));
+  ASSERT_NE(tetmesh, nullptr);
+  const fs::path fixedFile = tempDir.path() / "fixed.txt";
+  {
+    std::ofstream out(fixedFile);
+    for (int vi = 0; vi < pgo_tetmeshgeo_get_num_vertices(tetmesh); vi++)
+      out << vi << "\n";
+  }
+  pgo_destroy_tetmeshgeo(tetmesh);
+
+  std::string config;
+  {
+    std::ifstream in(writeBoxSimConfig(tempDir.path(), "0.001", 1));
+    config.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  }
+  const fs::path resultPath = tempDir.path() / "static" / "result.obj";
+  auto replace = [&config](const std::string &from, const std::string &to) {
+    const size_t pos = config.find(from);
+    ASSERT_NE(pos, std::string::npos) << from;
+    config.replace(pos, from.size(), to);
+  };
+  replace("\"fixed-vertices\": []", "\"fixed-vertices\": [ { \"filename\": \"" + fixedFile.generic_string() +
+      "\", \"movement\": [0, 0, 0], \"coeff\": 1e5 } ]");
+  replace("\"g\": [0, -9.81, 0]", "\"g\": [0, 0, 0]");
+  replace("\"scale\": 1.0", "\"scale\": 2.0");
+  replace("\"sim-type\": \"dynamic\"", "\"sim-type\": \"static\"");
+  replace("\"output\": \"" + (tempDir.path() / "out").generic_string() + "\"", "\"output\": \"" + resultPath.generic_string() + "\"");
+  const fs::path configPath = tempDir.path() / "static.json";
+  {
+    std::ofstream out(configPath);
+    out << config;
+  }
+
+  ASSERT_EQ(pgo_run_sim_from_config(configPath.string().c_str()), 0);
+  const auto input = readObjVertices(kTetBoxObjPath);
+  const auto result = readObjVertices(resultPath);
+  ASSERT_FALSE(input.empty());
+  ASSERT_EQ(result.size(), input.size());
+  double maxError = 0;
+  for (size_t vi = 0; vi < input.size(); vi++)
+    for (int d = 0; d < 3; d++)
+      maxError = std::max(maxError, std::abs(result[vi][d] - input[vi][d]));
+  // the result used to be written in scaled units (twice the input)
+  EXPECT_LT(maxError, 1e-6);
 }

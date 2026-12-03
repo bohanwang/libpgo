@@ -1075,7 +1075,7 @@ try {
 
     Mesh::TriMeshGeo meshOut = surfaceMesh;
     for (int vi = 0; vi < meshOut.numVertices(); vi++) {
-      meshOut.pos(vi) = xsurf.segment<3>(vi * 3);
+      meshOut.pos(vi) = xsurf.segment<3>(vi * 3) / scale;
     }
     // `output` names the result mesh of a static solve.
     if (const std::filesystem::path folder = std::filesystem::path(outputFolder).parent_path(); !folder.empty())

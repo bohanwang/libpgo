@@ -1263,3 +1263,44 @@ TEST(RunShellSimCliGTest, UnknownSimTypeIsRejected)
     EXPECT_FALSE(fs::exists(outputDir));
   }
 }
+
+// The surface mesh is scaled by `scale` for the solve; the static result,
+// like the dynamic frames, is written back in the input units.
+TEST(RunSimCliGTest, StaticResultIsWrittenInTheInputUnits)
+{
+  const fs::path binary = runSimBinaryPath();
+  if (binary.empty())
+    GTEST_SKIP() << "PGO_TEST_RUN_SIM_BIN is not defined for this test target.";
+  ASSERT_TRUE(fs::exists(binary));
+
+  ScopedTempDir tempDir;
+  // every vertex attached in place and no gravity: the solution is the rest pose
+  pgo::VolumetricMeshes::TetMesh tetMesh(kTetBoxVegPath);
+  std::ostringstream fixedVertices;
+  for (int vi = 0; vi < tetMesh.getNumVertices(); vi++)
+    fixedVertices << vi << "\n";
+  const fs::path fixedFile = tempDir.path() / "fixed.txt";
+  writeTextFile(fixedFile, fixedVertices.str());
+
+  pgo::Mesh::TriMeshGeo input;
+  ASSERT_TRUE(input.load(kTetBoxObjPath));
+
+  for (double scale : { 1.0, 2.0, 0.5 }) {
+    SCOPED_TRACE(scale);
+    const fs::path resultPath = tempDir.path() / ("static-" + std::to_string(scale)) / "result.obj";
+    nlohmann::json config = makeRunSimBoxConfig(resultPath, 1, 0.0, fixedFile);
+    config["sim-type"] = "static";
+    config["g"] = { 0.0, 0.0, 0.0 };
+    config["scale"] = scale;
+    ASSERT_EQ(runSimWithConfig(binary, tempDir.path() / "static.json", config), 0);
+
+    pgo::Mesh::TriMeshGeo result;
+    ASSERT_TRUE(result.load(resultPath.string()));
+    ASSERT_EQ(result.numVertices(), input.numVertices());
+    double maxError = 0;
+    for (int vi = 0; vi < input.numVertices(); vi++)
+      maxError = std::max(maxError, (result.pos(vi) - input.pos(vi)).cwiseAbs().maxCoeff());
+    // the result used to be written in scaled units (scale times the input)
+    EXPECT_LT(maxError, 1e-6);
+  }
+}
