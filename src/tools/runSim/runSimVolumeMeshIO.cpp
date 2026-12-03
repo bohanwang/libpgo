@@ -60,12 +60,16 @@ ResolvedRunSimPaths resolveRunSimPaths(const ConfigFileJSON &jconfig)
 
   if (jconfig.exist("fixed-vertices")) {
     for (const auto &fv : jconfig.handle()["fixed-vertices"]) {
+      if (!fv.is_object() || !fv.contains("filename") || !fv["filename"].is_string())
+        throw std::invalid_argument("Each `fixed-vertices` entry needs a `filename` string.");
       paths.fixedVertexFilenames.push_back(jconfig.resolvePath(fv["filename"].get<std::string>()));
     }
   }
 
   if (jconfig.exist("external-objects")) {
     for (const auto &jko : jconfig.handle()["external-objects"]) {
+      if (!jko.is_object() || !jko.contains("filename") || !jko["filename"].is_string())
+        throw std::invalid_argument("Each `external-objects` entry needs a `filename` string.");
       paths.externalObjectFilenames.push_back(jconfig.resolvePath(jko["filename"].get<std::string>()));
     }
   }

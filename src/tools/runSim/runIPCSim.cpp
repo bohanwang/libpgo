@@ -6,6 +6,7 @@
 #include "implicitBackwardEulerTimeIntegratorHelper.h"
 #include "initPredicates.h"
 #include "multiVertexPullingSoftConstraints.h"
+#include "NewtonSolver.h"
 #include "pgoLogging.h"
 #include "runIPCSimSetup.h"
 #include "runSimCliLogging.h"
@@ -115,6 +116,10 @@ int main(int argc, char *argv[])
   using namespace pgo;
   namespace ES = EigenSupport;
 
+  // Config parsing and the error handler below log through Logging::lgr(),
+  // so create the logger first; it is re-created once the config is read.
+  pgo::Logging::init();
+
   argparse::ArgumentParser program("Run IPC Simulation");
   program.add_argument("config")
     .help("Config File")
@@ -141,7 +146,7 @@ int main(int argc, char *argv[])
   try {
     ConfigFileJSON jconfig;
     if (jconfig.open(configFilename.c_str()) != true)
-      return 0;
+      return 1;
 
     const ES::V3d extAcc = ES::Mp<ES::V3d>(jconfig.getValue<std::array<double, 3>>("g", 1).data());
     const ES::V3d initialVel = ES::Mp<ES::V3d>(jconfig.getValue<std::array<double, 3>>("init-vel", 1).data());
@@ -152,6 +157,8 @@ int main(int argc, char *argv[])
     const std::array<double, 2> dampingParams = jconfig.getValue<std::array<double, 2>>("damping-params", 1);
     const int numSimSteps = jconfig.getInt("num-timestep", 1);
     const int frameGap = jconfig.getInt("dump-interval", 1);
+    if (numSimSteps < 0 || frameGap < 1)
+      throw std::invalid_argument("`num-timestep` must be non-negative and `dump-interval` must be positive.");
     const std::string simType = jconfig.getString("sim-type");
     if (simType != "dynamic")
       throw std::invalid_argument("runIPCSim phase1D only supports `sim-type = dynamic`.");
@@ -224,15 +231,18 @@ int main(int argc, char *argv[])
         if (!std::filesystem::exists(deformFilename))
           continue;
 
-        ES::MXd uMat(n3, 3);
-        if (ES::readMatrix(deformFilename.c_str(), uMat) == 0) {
-          frameStart = framei;
-          u.noalias() = uMat.col(0);
-          uvel.noalias() = uMat.col(1);
-          uacc.noalias() = uMat.col(2);
-          std::cout << "Restarting from frame " << framei << std::endl;
-          break;
-        }
+        ES::MXd uMat;
+        if (ES::readMatrix(deformFilename.c_str(), uMat) != 0)
+          throw std::runtime_error("Failed to read restart state: " + deformFilename);
+        if (uMat.rows() != n3 || uMat.cols() < 3 || !uMat.leftCols(3).allFinite())
+          throw std::runtime_error("Invalid restart state: " + deformFilename);
+
+        frameStart = framei;
+        u.noalias() = uMat.col(0);
+        uvel.noalias() = uMat.col(1);
+        uacc.noalias() = uMat.col(2);
+        std::cout << "Restarting from frame " << framei << std::endl;
+        break;
       }
     }
 
@@ -269,12 +279,21 @@ int main(int argc, char *argv[])
       intg->getqvel(uvel);
       intg->getqacc(uacc);
       logRunIPCSimMaxStepSummary(context.elasticEnergy, context.collisionHandler, intg);
+      // With the Newton solver the integrator reports its status; a numerical
+      // failure means the step produced no usable state.
+      if (intg->getSolverOption() == Simulation::TimeIntegratorSolverOption::SO_NEWTON &&
+        intg->getSolverReturn() == NonlinearOptimization::NewtonSolver::SOLVE_NUMERICAL_FAILURE)
+        throw std::runtime_error(fmt::format("Frame {}: the Newton solve failed numerically.", framei));
+      if (!u.allFinite() || !uvel.allFinite() || !uacc.allFinite())
+        throw std::runtime_error(fmt::format("Frame {} produced a non-finite state.", framei));
 
       ES::MXd uMat(n3, 3);
       uMat.col(0) = u;
       uMat.col(1) = uvel;
       uMat.col(2) = uacc;
-      ES::writeMatrix(fmt::format("{}/deform{:04d}.u", outputFolder.string(), framei).c_str(), uMat);
+      const std::string stateFilename = fmt::format("{}/deform{:04d}.u", outputFolder.string(), framei);
+      if (ES::writeMatrix(stateFilename.c_str(), uMat) != 0)
+        throw std::runtime_error("Failed to save state: " + stateFilename);
 
       if (framei % frameGap == 0) {
         Mesh::TriMeshGeo mesh = context.surfaceMesh;
@@ -282,7 +301,9 @@ int main(int argc, char *argv[])
         const ES::VXd psurf = context.surfaceRestPositions + usurf;
         for (int vi = 0; vi < mesh.numVertices(); ++vi)
           mesh.pos(vi) = psurf.segment<3>(vi * 3) / scale;
-        mesh.save(fmt::format("{}/ret{:04d}.obj", outputFolder.string(), framei / frameGap));
+        const std::string meshFilename = fmt::format("{}/ret{:04d}.obj", outputFolder.string(), framei / frameGap);
+        if (!mesh.save(meshFilename))
+          throw std::runtime_error("Failed to save surface mesh: " + meshFilename);
       }
     }
 
@@ -296,6 +317,11 @@ int main(int argc, char *argv[])
   }
   catch (const std::exception &err) {
     SPDLOG_LOGGER_ERROR(Logging::lgr(), "{}", err.what());
+    if (logRedirect) {
+      // The message above went to the log file; repeat it on the console.
+      logRedirect.reset();
+      std::cerr << err.what() << std::endl;
+    }
     if (enableProfiling) {
       pgo::Profiling::setProfilingEnabled(false);
       pgo::Profiling::resetProfileStatistics();

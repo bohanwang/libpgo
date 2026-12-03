@@ -45,7 +45,22 @@
 
 #include <fmt/format.h>
 
+#include <array>
 #include <filesystem>
+#include <stdexcept>
+#include <string>
+
+namespace
+{
+// Config array entries are read through const json lookups, which must not
+// see a missing key.
+const nlohmann::json &requireEntryField(const nlohmann::json &entry, const char *field, const std::string &entryLabel)
+{
+  if (!entry.is_object() || !entry.contains(field))
+    throw std::invalid_argument(entryLabel + " requires `" + field + "`.");
+  return entry[field];
+}
+}  // namespace
 
 pgoTetMeshGeoStructHandle pgo_create_tetmeshgeo(int nv, double *vertices, int ntet, int *tets)
 {
@@ -135,6 +150,12 @@ pgoTetMeshStructHandle pgo_create_tetmesh_from_file(const char *filename)
   catch (...) {
     return nullptr;
   }
+}
+
+void pgo_destroy_tetmesh(pgoTetMeshStructHandle m)
+{
+  pgo::VolumetricMeshes::TetMesh *mesh = reinterpret_cast<pgo::VolumetricMeshes::TetMesh *>(m);
+  delete mesh;
 }
 
 void pgo_save_tetmesh_to_file(pgoTetMeshStructHandle tetMeshHandle, const char *filename)
@@ -577,16 +598,19 @@ void pgo_tetmesh_barycentric_weights(pgoTetMeshGeoStructHandle tetmesh, int n, d
 }
 
 int pgo_run_sim_from_config(const char *configFileName)
-{
+try {
   using namespace pgo;
   using namespace pgo::EigenSupport;
   namespace ES = EigenSupport;
+
+  if (configFileName == nullptr)
+    return 1;
 
   pgo::Mesh::initPredicates();
 
   ConfigFileJSON jconfig;
   if (jconfig.open(configFileName) != true) {
-    return 0;
+    return 1;
   }
 
   // tet mesh filename
@@ -638,6 +662,8 @@ int pgo_run_sim_from_config(const char *configFileName)
 
   int numSimSteps = jconfig.getInt("num-timestep", 1);
   int frameGap = jconfig.getInt("dump-interval", 1);
+  if (numSimSteps < 0 || frameGap < 1)
+    throw std::invalid_argument("`num-timestep` must be non-negative and `dump-interval` must be positive.");
 
   // sim type
   std::string simType = jconfig.getString("sim-type");
@@ -718,16 +744,20 @@ int pgo_run_sim_from_config(const char *configFileName)
   // attachments
   std::vector<std::shared_ptr<ConstraintPotentialEnergies::MultipleVertexPulling>> pullingEnergies;
   std::vector<ES::VXd> pullingTargets, pullingTargetRests;
+  int fixedVertexEntryIndex = 0;
   for (const auto &fv : jconfig.handle()["fixed-vertices"]) {
-    std::string filename = jconfig.resolvePath(fv["filename"].get<std::string>());
-    std::array<double, 3> movement = fv["movement"].get<std::array<double, 3>>();
-    double attachmentCoeff = fv["coeff"].get<double>();
+    const std::string entryLabel = fmt::format("fixed-vertices[{}]", fixedVertexEntryIndex++);
+    std::string filename = jconfig.resolvePath(requireEntryField(fv, "filename", entryLabel).get<std::string>());
+    std::array<double, 3> movement = requireEntryField(fv, "movement", entryLabel).get<std::array<double, 3>>();
+    double attachmentCoeff = requireEntryField(fv, "coeff", entryLabel).get<double>();
 
     std::vector<int> fixedVertices;
     if (BasicIO::read1DText(filename.c_str(), std::back_inserter(fixedVertices)) != 0) {
       return 1;
     }
     std::sort(fixedVertices.begin(), fixedVertices.end());
+    if (!fixedVertices.empty() && (fixedVertices.front() < 0 || fixedVertices.back() >= n))
+      throw std::invalid_argument(fmt::format("Fixed vertex file {} has vertex IDs outside [0, {}).", filename, n));
 
     ES::VXd tgtVertexPositions(fixedVertices.size() * 3);
     ES::VXd tgtVertexRests(fixedVertices.size() * 3);
@@ -749,10 +779,12 @@ int pgo_run_sim_from_config(const char *configFileName)
   std::vector<ES::V3d> kinematicObjectMovements;
   if (jconfig.exist("external-objects")) {
     auto jkinObjects = jconfig.handle()["external-objects"];
+    int kinematicObjectEntryIndex = 0;
     for (const auto &jko : jkinObjects) {
-      std::string koFilename = jconfig.resolvePath(jko["filename"].get<std::string>());
+      const std::string entryLabel = fmt::format("external-objects[{}]", kinematicObjectEntryIndex++);
+      std::string koFilename = jconfig.resolvePath(requireEntryField(jko, "filename", entryLabel).get<std::string>());
       kinematicObjectFilenames.push_back(koFilename);
-      kinematicObjectMovements.push_back(ES::Mp<ES::V3d>(jko["movement"].get<std::array<double, 3>>().data()));
+      kinematicObjectMovements.push_back(ES::Mp<ES::V3d>(requireEntryField(jko, "movement", entryLabel).get<std::array<double, 3>>().data()));
     }
   }
 
@@ -831,10 +863,14 @@ int pgo_run_sim_from_config(const char *configFileName)
       std::filesystem::create_directories(outputFolder);
     }
 
+    // A single-step run applies the full attachment and object movement in
+    // that step instead of dividing by zero.
+    const double stepDenom = numSimSteps > 1 ? static_cast<double>(numSimSteps - 1) : 1.0;
+
     for (int framei = 0; framei < numSimSteps; framei++) {
       intg->clearGeneralImplicitForceModel();
 
-      double ratio = (double)framei / (numSimSteps - 1);
+      double ratio = numSimSteps > 1 ? (double)framei / stepDenom : 1.0;
       for (size_t pi = 0; pi < pullingEnergies.size(); pi++) {
         ES::VXd restTgt = pullingTargetRests[pi];
         ES::VXd curTgt = restTgt * (1 - ratio) + pullingTargets[pi] * ratio;
@@ -920,6 +956,14 @@ int pgo_run_sim_from_config(const char *configFileName)
         selfContactEnergy->freeBuffer(selfContactEnergyBuf);
       }
 
+      // With the Newton solver the integrator reports its status; a numerical
+      // failure means the step produced no usable state.
+      if (intg->getSolverOption() == Simulation::TimeIntegratorSolverOption::SO_NEWTON &&
+        intg->getSolverReturn() == NonlinearOptimization::NewtonSolver::SOLVE_NUMERICAL_FAILURE)
+        throw std::runtime_error(fmt::format("Frame {}: the Newton solve failed numerically.", framei));
+      if (!u.allFinite() || !uvel.allFinite() || !uacc.allFinite())
+        throw std::runtime_error(fmt::format("Frame {} produced a non-finite state.", framei));
+
       ES::mv(W, u, usurf);
 
       if (framei % frameGap == 0) {
@@ -929,11 +973,29 @@ int pgo_run_sim_from_config(const char *configFileName)
         for (int vi = 0; vi < mesh.numVertices(); vi++) {
           mesh.pos(vi) = psurf.segment<3>(vi * 3) / scale;
         }
-        mesh.save(fmt::format("{}/ret{:04d}.obj", outputFolder, framei / frameGap));
+        const std::string meshFilename = fmt::format("{}/ret{:04d}.obj", outputFolder, framei / frameGap);
+        if (!mesh.save(meshFilename))
+          throw std::runtime_error("Failed to save surface mesh: " + meshFilename);
+      }
+
+      // Move the external objects to their placement for the next frame.
+      for (size_t eobji = 0; eobji < kinematicObjects.size(); eobji++) {
+        ES::V3d movement = kinematicObjectMovements[eobji] / stepDenom;
+        for (int vi = 0; vi < kinematicObjects[eobji].numVertices(); vi++) {
+          kinematicObjects[eobji].pos(vi) += movement;
+        }
+        // The handler only exists when contact is enabled (contact-stiffness > 0).
+        if (externalContactHandler)
+          externalContactHandler->updateExternalSurface(eobji, kinematicObjectsRef[eobji]);
       }
     }
   }
   else if (simType == "static") {
+    if (contactK > 0) {
+      SPDLOG_LOGGER_WARN(Logging::lgr(),
+        "The static solve ignores contact: it includes only the elastic, attachment, and gravity energies.");
+    }
+
     std::shared_ptr<PredefinedPotentialEnergies::LinearPotentialEnergy> externalForcesEnergy = std::make_shared<PredefinedPotentialEnergies::LinearPotentialEnergy>(fext);
 
     std::shared_ptr<NonlinearOptimization::PotentialEnergies> energyAll = std::make_shared<NonlinearOptimization::PotentialEnergies>(n3);
@@ -951,7 +1013,11 @@ int pgo_run_sim_from_config(const char *configFileName)
     energyAll->printEnergy(u);
 
     NonlinearOptimization::NewtonSolver solver(u.data(), solverParam, energyAll, std::vector<int>(), nullptr);
-    solver.solve(u.data(), solverMaxIter, solverEps, 2);
+    const int solverStatus = solver.solve(u.data(), solverMaxIter, solverEps, 2);
+    if (solverStatus == NonlinearOptimization::NewtonSolver::SOLVE_NUMERICAL_FAILURE || !u.allFinite())
+      throw std::runtime_error("The static solve failed: Newton reported a numerical failure or returned a non-finite state.");
+    if (solverStatus == NonlinearOptimization::NewtonSolver::SOLVE_NOT_CONVERGED)
+      SPDLOG_LOGGER_WARN(Logging::lgr(), "The static solve stopped before converging; the result may be inaccurate.");
 
     ES::VXd x = restPosition + u;
 
@@ -962,10 +1028,23 @@ int pgo_run_sim_from_config(const char *configFileName)
     for (int vi = 0; vi < meshOut.numVertices(); vi++) {
       meshOut.pos(vi) = xsurf.segment<3>(vi * 3);
     }
-    meshOut.save(outputFolder);
+    // `output` names the result mesh of a static solve.
+    if (const std::filesystem::path folder = std::filesystem::path(outputFolder).parent_path(); !folder.empty())
+      std::filesystem::create_directories(folder);
+    if (!meshOut.save(outputFolder))
+      throw std::runtime_error("Failed to save surface mesh: " + outputFolder);
   }
 
   return 0;
+}
+catch (const std::exception &err) {
+  // Exceptions must not cross the C API boundary.
+  SPDLOG_LOGGER_ERROR(pgo::Logging::lgr(), "{}", err.what());
+  return 1;
+}
+catch (...) {
+  SPDLOG_LOGGER_ERROR(pgo::Logging::lgr(), "pgo_run_sim_from_config failed with an unknown exception.");
+  return 1;
 }
 
 int pgo_convert_animation_to_abc(const char *configFileName, const char *outputFolder)

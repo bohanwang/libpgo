@@ -23,11 +23,15 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
+#include <functional>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <numeric>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace pgo::RunIPCSim
@@ -47,6 +51,88 @@ void rejectIfPresent(const pgo::ConfigFileJSON &config, const char *field, const
 {
   if (config.exist(field))
     throwConfigError(std::string("runIPCSim phase1D does not support `") + field + "`: " + reason);
+}
+
+// Config array entries are read through const json lookups, which must not
+// see a missing key.
+const nlohmann::json &requireEntryField(const nlohmann::json &entry, const char *field, const std::string &entryLabel)
+{
+  if (!entry.is_object() || !entry.contains(field))
+    throwConfigError(entryLabel + " requires `" + field + "`.");
+  return entry[field];
+}
+
+double parseScale(const pgo::ConfigFileJSON &jconfig)
+{
+  const double scale = jconfig.getDouble("scale", 1);
+  if (!std::isfinite(scale) || scale <= 0.0)
+    throwConfigError("`scale` must be finite and strictly positive.");
+  return scale;
+}
+
+// A surface vertex at a tet vertex (within 1e-10 of the mesh's bounding-box
+// diagonal, which absorbs OBJ parsing roundoff) gets that vertex's exact
+// selector row. Barycentric search can fail the containment test of every
+// incident tet by roundoff and then extrapolate from a nearby tet.
+ES::SpMatD snapCoincidentEmbedding(const ES::SpMatD &W, ES::ConstRefVecXd surfaceRest,
+  const pgo::VolumetricMeshes::VolumetricMesh &mesh)
+{
+  ES::V3d low = ES::V3d::Constant(std::numeric_limits<double>::infinity()), high = -low;
+  for (int v = 0; v < mesh.getNumVertices(); ++v) {
+    low = low.cwiseMin(mesh.getVertex(v));
+    high = high.cwiseMax(mesh.getVertex(v));
+  }
+  const double diagonal = (high - low).norm();
+  if (!(diagonal > 0.0) || !std::isfinite(diagonal))
+    return W;
+
+  const double tolerance = 1e-10 * diagonal, cell = 4.0 * tolerance;
+  struct CellHash
+  {
+    std::size_t operator()(const std::array<std::int64_t, 3> &c) const
+    {
+      return std::hash<std::int64_t>{}(c[0] * 73856093LL ^ c[1] * 19349663LL ^ c[2] * 83492791LL);
+    }
+  };
+  auto cellOf = [&](const ES::V3d &p) {
+    return std::array<std::int64_t, 3>{ static_cast<std::int64_t>(std::floor((p[0] - low[0]) / cell)),
+      static_cast<std::int64_t>(std::floor((p[1] - low[1]) / cell)),
+      static_cast<std::int64_t>(std::floor((p[2] - low[2]) / cell)) };
+  };
+  std::unordered_multimap<std::array<std::int64_t, 3>, int, CellHash> grid;
+  grid.reserve(static_cast<std::size_t>(mesh.getNumVertices()));
+  for (int v = 0; v < mesh.getNumVertices(); ++v)
+    grid.emplace(cellOf(mesh.getVertex(v)), v);
+
+  const Eigen::SparseMatrix<double, Eigen::RowMajor, int> rows = W;
+  std::vector<ES::TripletD> entries;
+  entries.reserve(static_cast<std::size_t>(rows.nonZeros()));
+  for (Eigen::Index s = 0; s < surfaceRest.size() / 3; ++s) {
+    const ES::V3d p = surfaceRest.segment<3>(3 * s);
+    const auto c = cellOf(p);
+    int match = -1;
+    for (int dx = -1; dx <= 1 && match < 0; ++dx)
+      for (int dy = -1; dy <= 1 && match < 0; ++dy)
+        for (int dz = -1; dz <= 1 && match < 0; ++dz) {
+          const auto range = grid.equal_range({ c[0] + dx, c[1] + dy, c[2] + dz });
+          for (auto it = range.first; it != range.second; ++it)
+            if ((mesh.getVertex(it->second) - p).norm() <= tolerance) {
+              match = it->second;
+              break;
+            }
+        }
+    for (int axis = 0; axis < 3; ++axis) {
+      const Eigen::Index row = 3 * s + axis;
+      if (match >= 0)
+        entries.emplace_back(static_cast<int>(row), 3 * match + axis, 1.0);
+      else
+        for (decltype(rows)::InnerIterator entry(rows, row); entry; ++entry)
+          entries.emplace_back(static_cast<int>(row), static_cast<int>(entry.col()), entry.value());
+    }
+  }
+  ES::SpMatD snapped(W.rows(), W.cols());
+  snapped.setFromTriplets(entries.begin(), entries.end());
+  return snapped;
 }
 
 ES::SpMatD makeIdentityEmbedding(int n3)
@@ -133,17 +219,23 @@ void buildPullingConstraints(const pgo::ConfigFileJSON &jconfig, const std::vect
   std::vector<std::shared_ptr<ConstraintPotentialEnergies::MultipleVertexPulling>> &pullingEnergies,
   std::vector<ES::VXd> &pullingTargets, std::vector<ES::VXd> &pullingTargetRests)
 {
+  const int numSimulationVertices = static_cast<int>(simulationRestPosition.size() / 3);
   int fixedVertexFileIndex = 0;
   for (const auto &fv : jconfig.handle()["fixed-vertices"]) {
+    const std::string entryLabel = "fixed-vertices[" + std::to_string(fixedVertexFileIndex) + "]";
     const std::string &filename = fixedVertexFilenames.at(fixedVertexFileIndex++);
-    const std::array<double, 3> movement = fv["movement"].get<std::array<double, 3>>();
-    const double attachmentCoeff = fv["coeff"].get<double>();
+    const std::array<double, 3> movement = requireEntryField(fv, "movement", entryLabel).get<std::array<double, 3>>();
+    const double attachmentCoeff = requireEntryField(fv, "coeff", entryLabel).get<double>();
 
     std::vector<int> fixedVertices;
     if (BasicIO::read1DText(filename.c_str(), std::back_inserter(fixedVertices)) != 0) {
       throw std::runtime_error("Failed to read fixed vertex file: " + filename);
     }
     std::sort(fixedVertices.begin(), fixedVertices.end());
+    if (!fixedVertices.empty() && (fixedVertices.front() < 0 || fixedVertices.back() >= numSimulationVertices)) {
+      throwConfigError("Fixed vertex file " + filename + " has vertex IDs outside [0, " +
+        std::to_string(numSimulationVertices) + ").");
+    }
 
     ES::VXd tgtVertexPositions(fixedVertices.size() * 3);
     ES::VXd tgtVertexRests(fixedVertices.size() * 3);
@@ -263,8 +355,7 @@ IpcSimulationContext buildShellIpcSimulation(const pgo::ConfigFileJSON &jconfig)
   if (!jconfig.exist("fixed-vertices"))
     throwConfigError("Missing required field `fixed-vertices`.");
 
-  const double scale = jconfig.getDouble("scale", 1);
-  PGO_ALOG(std::abs(scale - 1.0) < 1e-6);
+  const double scale = parseScale(jconfig);
 
   const std::string material = jconfig.getString("elastic-material");
   if (material != "koiter-stvk")
@@ -274,7 +365,7 @@ IpcSimulationContext buildShellIpcSimulation(const pgo::ConfigFileJSON &jconfig)
 
   pgo::Mesh::TriMeshGeo surfaceMesh;
   ES::VXd surfaceRestPositions;
-  loadSurfaceMeshAndRestPositions(surfaceMeshFilename, 1.0, surfaceMesh, surfaceRestPositions);
+  loadSurfaceMeshAndRestPositions(surfaceMeshFilename, scale, surfaceMesh, surfaceRestPositions);
   const pgo::Mesh::BoundingBox surfaceBox(surfaceMesh.positions());
   const bool ipcHeuristic = jconfig.exist("ipc-heuristic") ? jconfig.getValue<bool>("ipc-heuristic", 1) : false;
   const bool enableMaterialMaxStep = parseEnableMaterialMaxStep(jconfig);
@@ -348,8 +439,10 @@ IpcSimulationContext buildShellIpcSimulation(const pgo::ConfigFileJSON &jconfig)
   elasticEnergy->hessian(zero, K);
 
   std::vector<std::string> fixedVertexFilenames;
-  for (const auto &fv : jconfig.handle()["fixed-vertices"])
-    fixedVertexFilenames.push_back(jconfig.resolvePath(fv["filename"].get<std::string>()));
+  for (const auto &fv : jconfig.handle()["fixed-vertices"]) {
+    const std::string entryLabel = "fixed-vertices[" + std::to_string(fixedVertexFilenames.size()) + "]";
+    fixedVertexFilenames.push_back(jconfig.resolvePath(requireEntryField(fv, "filename", entryLabel).get<std::string>()));
+  }
 
   std::vector<std::shared_ptr<ConstraintPotentialEnergies::MultipleVertexPulling>> pullingEnergies;
   std::vector<ES::VXd> pullingTargets;
@@ -395,7 +488,7 @@ IpcSimulationContext buildVolumeIpcSimulation(const pgo::ConfigFileJSON &jconfig
   if (!jconfig.exist("fixed-vertices"))
     throwConfigError("Missing required field `fixed-vertices`.");
 
-  const double scale = jconfig.getDouble("scale", 1);
+  const double scale = parseScale(jconfig);
   const Contact::CIPC::SurfaceIPCCore::Parameters ipcParams = makeVolumeIPCParams(jconfig);
   const SolidDeformationModel::DeformationModelElasticMaterial elasticMat = parseVolumeElasticMaterial(jconfig);
   const bool enableMaterialMaxStep = parseEnableMaterialMaxStep(jconfig);
@@ -427,7 +520,7 @@ IpcSimulationContext buildVolumeIpcSimulation(const pgo::ConfigFileJSON &jconfig
 
   pgo::InterpolationCoordinates::BarycentricCoordinates bc(
     surfaceMesh.numVertices(), surfaceRestPositions.data(), volumetricMesh.get());
-  ES::SpMatD W = bc.generateInterpolationMatrix();
+  ES::SpMatD W = snapCoincidentEmbedding(bc.generateInterpolationMatrix(), surfaceRestPositions, *volumetricMesh);
   if (W.rows() != surfaceMesh.numVertices() * 3)
     throwConfigError("runIPCSim phase1D volume setup produced an embedding matrix with unexpected row count.");
   if (W.cols() != volumetricMesh->getNumVertices() * 3)

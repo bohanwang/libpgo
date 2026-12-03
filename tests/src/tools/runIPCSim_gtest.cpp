@@ -9,6 +9,7 @@
 #include "runIPCSimSetup.h"
 #include "runSimCliLogging.h"
 #include "runSimVolumeMeshIO.h"
+#include "tetMesh.h"
 #include "triMeshGeo.h"
 #include "volumetricMesh.h"
 
@@ -17,10 +18,16 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <limits>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <vector>
+
+#ifndef _WIN32
+#  include <sys/wait.h>
+#endif
 
 namespace
 {
@@ -33,7 +40,9 @@ constexpr const char *kCubicIPCExampleDir = LIBPGO_TEST_IPC_CUBIC_EXAMPLE_DIR;
 
 std::string quotePath(const fs::path &path)
 {
-  return "\"" + path.string() + "\"";
+  // Forward slashes are accepted by Windows command-line tools and do not
+  // become accidental escape sequences when this helper is used in JSON.
+  return "\"" + path.generic_string() + "\"";
 }
 
 std::string shellExecutable(const fs::path &path)
@@ -48,6 +57,19 @@ std::string shellExecutable(const fs::path &path)
 int runCommand(const std::string &command)
 {
   return std::system(command.c_str());
+}
+
+// Exit code of a runCommand() result, or -1 when the process did not exit
+// normally (for example when it was killed by a signal such as SIGSEGV).
+int exitCodeOf(int commandStatus)
+{
+#ifdef _WIN32
+  return commandStatus;
+#else
+  if (commandStatus == -1 || !WIFEXITED(commandStatus))
+    return -1;
+  return WEXITSTATUS(commandStatus);
+#endif
 }
 
 class ScopedTempDir
@@ -93,6 +115,16 @@ std::string readTextFile(const fs::path &path)
   std::ifstream in(path);
   EXPECT_TRUE(in.is_open());
   return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+std::string replaceTextOnce(std::string text, const std::string &from, const std::string &to)
+{
+  const std::size_t pos = text.find(from);
+  if (pos == std::string::npos)
+    throw std::runtime_error("Failed to find text in test configuration: " + from);
+
+  text.replace(pos, from.size(), to);
+  return text;
 }
 
 std::string addBoolConfigField(std::string json, const std::string &name, bool value)
@@ -1092,4 +1124,137 @@ TEST(RunIPCSimSetupGTest, FloorEnabledSetupCreatesExtraGeneralImplicitForceModel
 
   const auto context = pgo::RunIPCSim::buildVolumeIpcSimulation(config);
   EXPECT_EQ(context.extraGeneralImplicitForceModels.size(), 1u);
+}
+
+TEST(RunIPCSimCliGTest, EarlyConfigErrorsExitCleanly)
+{
+  const fs::path binary = runIPCSimBinaryPath();
+  ASSERT_FALSE(binary.empty());
+  ASSERT_TRUE(fs::exists(binary));
+  ScopedTempDir tempDir;
+
+  // Errors raised before the runner configures logging must exit with
+  // status 1, not crash inside the error path.
+  const fs::path missingConfig = tempDir.path() / "does-not-exist.json";
+  EXPECT_EQ(exitCodeOf(runCommand(shellExecutable(binary) + " " + quotePath(missingConfig))), 1);
+
+  const fs::path badSimType = tempDir.path() / "bad-sim-type.json";
+  writeTextFile(badSimType, replaceTextOnce(makeShellIPCConfig(tempDir.path(), 1), "\"sim-type\": \"dynamic\"", "\"sim-type\": \"bogus\""));
+  EXPECT_EQ(exitCodeOf(runCommand(shellExecutable(binary) + " " + quotePath(badSimType))), 1);
+
+  const fs::path missingGravity = tempDir.path() / "missing-g.json";
+  writeTextFile(missingGravity, "{\n  \"scale\": 1.0\n}\n");
+  EXPECT_EQ(exitCodeOf(runCommand(shellExecutable(binary) + " " + quotePath(missingGravity))), 1);
+
+  const fs::path zeroDumpInterval = tempDir.path() / "zero-dump-interval.json";
+  writeTextFile(zeroDumpInterval, makeShellIPCConfig(tempDir.path(), 1, true, false, 0.002, 3000.0, 0));
+  EXPECT_EQ(exitCodeOf(runCommand(shellExecutable(binary) + " " + quotePath(zeroDumpInterval))), 1);
+}
+
+TEST(RunIPCSimCliGTest, InvalidDynamicRestartStatesAreRejected)
+{
+  const fs::path binary = runIPCSimBinaryPath();
+  ASSERT_FALSE(binary.empty());
+  ASSERT_TRUE(fs::exists(binary));
+  ScopedTempDir tempDir;
+  const fs::path outputDir = tempDir.path() / "shell-output";
+  const fs::path configPath = tempDir.path() / "shell-malformed-restart.json";
+  fs::create_directories(outputDir);
+  writeTextFile(configPath, addBoolConfigField(makeShellIPCConfig(tempDir.path(), 2), "restart-from-u", true));
+  const std::string command = shellExecutable(binary) + " " + quotePath(configPath);
+  const fs::path restartPath = outputDir / "deform0000.u";
+
+  writeTextFile(restartPath, "not a matrix\n");
+  EXPECT_NE(runCommand(command), 0);
+
+  ES::MXd wrongSize = ES::MXd::Zero(2, 2);
+  ASSERT_EQ(ES::writeMatrix(restartPath.string().c_str(), wrongSize), 0);
+  EXPECT_NE(runCommand(command), 0);
+
+  pgo::Mesh::TriMeshGeo mesh;
+  ASSERT_TRUE(mesh.load((fs::path(kShellExampleDir) / "shell.obj").string()));
+  ES::MXd nonFinite = ES::MXd::Zero(mesh.numVertices() * 3, 3);
+  nonFinite(0, 0) = std::numeric_limits<double>::quiet_NaN();
+  ASSERT_EQ(ES::writeMatrix(restartPath.string().c_str(), nonFinite), 0);
+  EXPECT_NE(runCommand(command), 0);
+}
+
+TEST(RunIPCSimSetupGTest, FixedVertexEntriesAreValidated)
+{
+  initializeRunIPCSimTestEnvironment();
+  ScopedTempDir tempDir;
+  const fs::path configPath = tempDir.path() / "tet-ipc-fixed-vertices.json";
+  writeTextFile(configPath, makeTetIPCConfig(tempDir.path(), 0));
+
+  {
+    pgo::ConfigFileJSON config;
+    ASSERT_TRUE(config.open(configPath.string().c_str()));
+    config.handle()["fixed-vertices"][0].erase("coeff");
+    EXPECT_THROW(pgo::RunIPCSim::buildVolumeIpcSimulation(config), std::invalid_argument);
+  }
+
+  {
+    pgo::ConfigFileJSON config;
+    ASSERT_TRUE(config.open(configPath.string().c_str()));
+    config.handle()["fixed-vertices"][0].erase("filename");
+    EXPECT_THROW(pgo::RunIPCSim::buildVolumeIpcSimulation(config), std::invalid_argument);
+  }
+
+  {
+    const fs::path outOfRange = tempDir.path() / "out-of-range-fixed.txt";
+    writeTextFile(outOfRange, "0\n1000000\n");
+    pgo::ConfigFileJSON config;
+    ASSERT_TRUE(config.open(configPath.string().c_str()));
+    config.handle()["fixed-vertices"][0]["filename"] = outOfRange.string();
+    EXPECT_THROW(pgo::RunIPCSim::buildVolumeIpcSimulation(config), std::invalid_argument);
+  }
+}
+
+TEST(RunIPCSimSetupGTest, SurfaceVerticesAtTetVerticesEmbedAsExactSelectors)
+{
+  initializeRunIPCSimTestEnvironment();
+  ScopedTempDir tempDir;
+  // Two tets sharing face (1, 2, 3). The surface lists the six boundary
+  // triangles at coordinates perturbed like OBJ parsing roundoff, plus an
+  // extra triangle on a face whose new vertex lies inside that face.
+  const std::vector<pgo::Vec3d> vertices{ { 0, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 }, { 1, 1, 1 } };
+  const std::vector<pgo::Vec4i> tets{ { 0, 1, 2, 3 }, { 1, 2, 3, 4 } };
+  pgo::VolumetricMeshes::TetMesh tetMesh(vertices, tets, 1e5, 0.3, 1000.0);
+  tetMesh.orient();
+  const fs::path vegPath = tempDir.path() / "two-tets.veg";
+  ASSERT_EQ(tetMesh.save(vegPath.string().c_str()), 0);
+  std::ostringstream obj;
+  obj << std::setprecision(17);
+  for (const auto &v : vertices)
+    obj << "v " << v[0] * (1 + 3e-16) << " " << v[1] * (1 - 2e-16) << " " << v[2] * (1 + 1e-16) << "\n";
+  obj << "v " << 1.0 / 3 << " " << 1.0 / 3 << " " << 0.0 << "\n";
+  obj << "f 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 5\nf 2 5 4\nf 3 4 5\nf 1 2 6\n";
+  const fs::path objPath = tempDir.path() / "two-tets.obj";
+  writeTextFile(objPath, obj.str());
+  const fs::path configPath = tempDir.path() / "two-tets.json";
+  writeTextFile(configPath, makeTetIPCConfig(tempDir.path(), 0));
+  pgo::ConfigFileJSON config;
+  ASSERT_TRUE(config.open(configPath.string().c_str()));
+  config.handle()["tet-mesh"] = vegPath.string();
+  config.handle()["surface-mesh"] = objPath.string();
+  config.handle()["fixed-vertices"] = nlohmann::json::array();
+
+  const auto context = pgo::RunIPCSim::buildVolumeIpcSimulation(config);
+  const Eigen::SparseMatrix<double, Eigen::RowMajor, int> W = context.surfaceFromSimulationDispMap;
+  ASSERT_EQ(W.rows(), 18);
+  for (int row = 0; row < 15; ++row) {
+    SCOPED_TRACE(row);
+    ASSERT_EQ(W.row(row).nonZeros(), 1);
+    Eigen::SparseMatrix<double, Eigen::RowMajor, int>::InnerIterator entry(W, row);
+    EXPECT_EQ(entry.value(), 1.0);
+    EXPECT_EQ(entry.col(), row);
+  }
+  // The face vertex keeps its barycentric weights.
+  for (int row = 15; row < 18; ++row) {
+    double sum = 0.0;
+    for (Eigen::SparseMatrix<double, Eigen::RowMajor, int>::InnerIterator entry(W, row); entry; ++entry)
+      sum += entry.value();
+    EXPECT_NEAR(sum, 1.0, 1e-12);
+    EXPECT_GT(W.row(row).nonZeros(), 1);
+  }
 }

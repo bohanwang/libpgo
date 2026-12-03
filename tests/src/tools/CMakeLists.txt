@@ -51,6 +51,10 @@ target_compile_definitions(runSim_gtest PRIVATE
   LIBPGO_TEST_SHELL_JSON="${CMAKE_SOURCE_DIR}/examples/shell/shell.json"
   PGO_TEST_RUN_SHELL_SIM_BIN="$<TARGET_FILE:runShellSim>")
 add_dependencies(runSim_gtest runShellSim)
+if(TARGET runSim)
+  target_compile_definitions(runSim_gtest PRIVATE PGO_TEST_RUN_SIM_BIN="$<TARGET_FILE:runSim>")
+  add_dependencies(runSim_gtest runSim)
+endif()
 set_property(TARGET runSim_gtest PROPERTY FOLDER "tests/gtest")
 gtest_discover_tests(runSim_gtest)
 

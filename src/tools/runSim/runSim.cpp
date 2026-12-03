@@ -37,12 +37,25 @@
 
 #include <tbb/global_control.h>
 
+#include <array>
+#include <filesystem>
 #include <memory>
+#include <stdexcept>
+#include <string>
 #include <thread>
 #include <iostream>
 
 namespace
 {
+// Config array entries are read through const json lookups, which must not
+// see a missing key.
+const nlohmann::json &requireEntryField(const nlohmann::json &entry, const char *field, const std::string &entryLabel)
+{
+  if (!entry.is_object() || !entry.contains(field))
+    throw std::invalid_argument(entryLabel + " requires `" + field + "`.");
+  return entry[field];
+}
+
 bool parseEnableMaterialMaxStep(const pgo::ConfigFileJSON &jconfig)
 {
   return jconfig.exist("enable-material-max-step")
@@ -100,10 +113,13 @@ void logRunSimMaxStepSummary(const std::shared_ptr<pgo::SolidDeformationModel::D
 }
 
 int main(int argc, char *argv[])
-{
+try {
   using namespace pgo;
   using namespace pgo::EigenSupport;
   namespace ES = EigenSupport;
+
+  // Config parsing logs through Logging::lgr(), so create the logger first.
+  pgo::Logging::init();
 
   tbb::global_control c(tbb::global_control::max_allowed_parallelism, std::min(64, (int)std::thread::hardware_concurrency()));
   tbb::global_control global_limit(tbb::global_control::thread_stack_size, 16 * 1024 * 1024);
@@ -133,7 +149,7 @@ int main(int argc, char *argv[])
 
   ConfigFileJSON jconfig;
   if (jconfig.open(configFilename.c_str()) != true) {
-    return 0;
+    return 1;
   }
 
   if (enableCliLog) {
@@ -196,9 +212,14 @@ int main(int argc, char *argv[])
 
   int numSimSteps = jconfig.getInt("num-timestep", 1);
   int frameGap = jconfig.getInt("dump-interval", 1);
+  if (numSimSteps < 0 || frameGap < 1)
+    throw std::invalid_argument("`num-timestep` must be non-negative and `dump-interval` must be positive.");
 
   // sim type
   std::string simType = jconfig.getString("sim-type");
+  const bool restartFromU = jconfig.exist("restart-from-u") ? jconfig.getValue<bool>("restart-from-u", 1) : false;
+  if (restartFromU && simType != "dynamic")
+    throw std::invalid_argument("`restart-from-u=true` is only supported for dynamic simulations.");
   std::string outputFolder;
 
   std::unique_ptr<VolumetricMeshes::VolumetricMesh> volumetricMesh;
@@ -268,25 +289,26 @@ int main(int argc, char *argv[])
   // attachments
   std::vector<std::shared_ptr<ConstraintPotentialEnergies::MultipleVertexPulling>> pullingEnergies;
   std::vector<ES::VXd> pullingTargets, pullingTargetRests;
-  Mesh::TriMeshGeo tempMesh;
   int fixedVertexFileIndex = 0;
   for (const auto &fv : jconfig.handle()["fixed-vertices"]) {
+    const std::string entryLabel = fmt::format("fixed-vertices[{}]", fixedVertexFileIndex);
     std::string filename = resolvedPaths.fixedVertexFilenames[fixedVertexFileIndex++];
-    std::array<double, 3> movement = fv["movement"].get<std::array<double, 3>>();
-    double attachmentCoeff = fv["coeff"].get<double>();
+    std::array<double, 3> movement = requireEntryField(fv, "movement", entryLabel).get<std::array<double, 3>>();
+    double attachmentCoeff = requireEntryField(fv, "coeff", entryLabel).get<double>();
 
     std::vector<int> fixedVertices;
     if (BasicIO::read1DText(filename.c_str(), std::back_inserter(fixedVertices)) != 0) {
       return 1;
     }
     std::sort(fixedVertices.begin(), fixedVertices.end());
+    if (!fixedVertices.empty() && (fixedVertices.front() < 0 || fixedVertices.back() >= n))
+      throw std::invalid_argument(fmt::format("Fixed vertex file {} has vertex IDs outside [0, {}).", filename, n));
 
     ES::VXd tgtVertexPositions(fixedVertices.size() * 3);
     ES::VXd tgtVertexRests(fixedVertices.size() * 3);
     for (int vi = 0; vi < (int)fixedVertices.size(); vi++) {
       tgtVertexPositions.segment<3>(vi * 3) = restPosition.segment<3>(fixedVertices[vi] * 3) + ES::Mp<ES::V3d>(movement.data());
       tgtVertexRests.segment<3>(vi * 3) = restPosition.segment<3>(fixedVertices[vi] * 3);
-      tempMesh.addPos(tgtVertexPositions.segment<3>(vi * 3));
     }
 
     // initialize fixed constraints
@@ -298,16 +320,16 @@ int main(int argc, char *argv[])
     pullingTargetRests.push_back(tgtVertexRests);
   }
 
-  tempMesh.save("fv.obj");
   std::vector<std::string> kinematicObjectFilenames;
   std::vector<ES::V3d> kinematicObjectMovements;
   if (jconfig.exist("external-objects")) {
     auto jkinObjects = jconfig.handle()["external-objects"];
     int kinematicObjectFileIndex = 0;
     for (const auto &jko : jkinObjects) {
+      const std::string entryLabel = fmt::format("external-objects[{}]", kinematicObjectFileIndex);
       std::string koFilename = resolvedPaths.externalObjectFilenames[kinematicObjectFileIndex++];
       kinematicObjectFilenames.push_back(koFilename);
-      kinematicObjectMovements.push_back(ES::Mp<ES::V3d>(jko["movement"].get<std::array<double, 3>>().data()));
+      kinematicObjectMovements.push_back(ES::Mp<ES::V3d>(requireEntryField(jko, "movement", entryLabel).get<std::array<double, 3>>().data()));
     }
   }
 
@@ -387,41 +409,50 @@ int main(int argc, char *argv[])
       std::filesystem::create_directories(outputFolder);
     }
 
+    // restart-from-u=true resumes from the latest deformNNNN.u in the output
+    // folder; otherwise the run starts at frame 0 and overwrites saved frames.
     int frameStart = -1;
-    for (int framei = numSimSteps - 1; framei >= 0; framei--) {
-      if (!std::filesystem::exists(fmt::format("{}/deform{:04d}.u", outputFolder, framei))) {
+    for (int framei = numSimSteps - 1; restartFromU && framei >= 0; framei--) {
+      const std::string deformFilename = fmt::format("{}/deform{:04d}.u", outputFolder, framei);
+      if (!std::filesystem::exists(deformFilename)) {
         continue;
       }
 
-      ES::MXd uMat(n3, 3);
-      if (ES::readMatrix(fmt::format("{}/deform{:04d}.u", outputFolder, framei).c_str(), uMat) == 0) {
-        frameStart = framei;
-        u.noalias() = uMat.col(0);
-        uvel.noalias() = uMat.col(1);
-        uacc.noalias() = uMat.col(2);
-        std::cout << "Restarting from frame " << framei << std::endl;
-        break;
-      }
+      ES::MXd uMat;
+      if (ES::readMatrix(deformFilename.c_str(), uMat) != 0)
+        throw std::runtime_error("Failed to read restart state: " + deformFilename);
+      if (uMat.rows() != n3 || uMat.cols() < 3 || !uMat.leftCols(3).allFinite())
+        throw std::runtime_error("Invalid restart state: " + deformFilename);
+
+      frameStart = framei;
+      u.noalias() = uMat.col(0);
+      uvel.noalias() = uMat.col(1);
+      uacc.noalias() = uMat.col(2);
+      std::cout << "Restarting from frame " << framei << std::endl;
+      break;
     }
 
-    if (frameStart < 0) {
+    if (!restartFromU) {
+      std::cout << "restart-from-u=false; existing output files will be overwritten as frames are written." << std::endl;
+    }
+    else if (frameStart < 0) {
       std::cout << "No restart state found in " << outputFolder << ". Starting from frame 0." << std::endl;
     }
 
     ES::mv(W, u, usurf);
 
-# ifdef NDEBUG
-    if (!enableCliLog) {
-      std::cin.get();
-    }
-# endif
+    // A single-step run applies the full attachment and object movement in
+    // that step instead of dividing by zero.
+    const double stepDenom = numSimSteps > 1 ? static_cast<double>(numSimSteps - 1) : 1.0;
 
     for (size_t eobji = 0; eobji < kinematicObjects.size(); eobji++) {
-      ES::V3d movement = kinematicObjectMovements[eobji] / (numSimSteps - 1) * (frameStart + 1);
+      ES::V3d movement = kinematicObjectMovements[eobji] / stepDenom * (frameStart + 1);
       for (int vi = 0; vi < kinematicObjects[eobji].numVertices(); vi++) {
         kinematicObjects[eobji].pos(vi) += movement;
       }
-      externalContactHandler->updateExternalSurface(eobji, kinematicObjectsRef[eobji]);
+      // The handler only exists when contact is enabled (contact-stiffness > 0).
+      if (externalContactHandler)
+        externalContactHandler->updateExternalSurface(eobji, kinematicObjectsRef[eobji]);
     }
 
     bool executedStep = false;
@@ -430,7 +461,7 @@ int main(int argc, char *argv[])
     for (int framei = frameStart + 1; framei < numSimSteps; framei++) {
       intg->clearGeneralImplicitForceModel();
 
-      double ratio = (double)framei / (numSimSteps - 1);
+      double ratio = numSimSteps > 1 ? (double)framei / stepDenom : 1.0;
       for (size_t pi = 0; pi < pullingEnergies.size(); pi++) {
         ES::VXd restTgt = pullingTargetRests[pi];
         ES::VXd curTgt = restTgt * (1 - ratio) + pullingTargets[pi] * ratio;
@@ -552,6 +583,14 @@ int main(int argc, char *argv[])
         selfContactEnergy->freeBuffer(selfContactEnergyBuf);
       }
 
+      // With the Newton solver the integrator reports its status; a numerical
+      // failure means the step produced no usable state.
+      if (intg->getSolverOption() == Simulation::TimeIntegratorSolverOption::SO_NEWTON &&
+        intg->getSolverReturn() == NonlinearOptimization::NewtonSolver::SOLVE_NUMERICAL_FAILURE)
+        throw std::runtime_error(fmt::format("Frame {}: the Newton solve failed numerically.", framei));
+      if (!u.allFinite() || !uvel.allFinite() || !uacc.allFinite())
+        throw std::runtime_error(fmt::format("Frame {} produced a non-finite state.", framei));
+
       ES::mv(W, u, usurf);
 
       if (framei % frameGap == 0) {
@@ -561,15 +600,18 @@ int main(int argc, char *argv[])
         for (int vi = 0; vi < mesh.numVertices(); vi++) {
           mesh.pos(vi) = psurf.segment<3>(vi * 3) / scale;
         }
-        mesh.save(fmt::format("{}/ret{:04d}.obj", outputFolder, framei / frameGap));
+        const std::string meshFilename = fmt::format("{}/ret{:04d}.obj", outputFolder, framei / frameGap);
+        if (!mesh.save(meshFilename))
+          throw std::runtime_error("Failed to save surface mesh: " + meshFilename);
       }
 
       for (size_t eobji = 0; eobji < kinematicObjects.size(); eobji++) {
-        ES::V3d movement = kinematicObjectMovements[eobji] / (numSimSteps - 1);
+        ES::V3d movement = kinematicObjectMovements[eobji] / stepDenom;
         for (int vi = 0; vi < kinematicObjects[eobji].numVertices(); vi++) {
           kinematicObjects[eobji].pos(vi) += movement;
         }
-        externalContactHandler->updateExternalSurface(eobji, kinematicObjectsRef[eobji]);
+        if (externalContactHandler)
+          externalContactHandler->updateExternalSurface(eobji, kinematicObjectsRef[eobji]);
       }
 
       ES::MXd uMat(n3, 3);
@@ -577,13 +619,20 @@ int main(int argc, char *argv[])
       uMat.col(1) = uvel;
       uMat.col(2) = uacc;
 
-      ES::writeMatrix(fmt::format("{}/deform{:04d}.u", outputFolder, framei).c_str(), uMat);
+      const std::string stateFilename = fmt::format("{}/deform{:04d}.u", outputFolder, framei);
+      if (ES::writeMatrix(stateFilename.c_str(), uMat) != 0)
+        throw std::runtime_error("Failed to save state: " + stateFilename);
     }
 
     if (!executedStep)
       logRunSimMaxStepSummary(elasticEnergy, intg);
   }
   else if (simType == "static") {
+    if (contactK > 0) {
+      SPDLOG_LOGGER_WARN(Logging::lgr(),
+        "The static solve ignores contact: it includes only the elastic, attachment, and gravity energies.");
+    }
+
     std::shared_ptr<PredefinedPotentialEnergies::LinearPotentialEnergy> externalForcesEnergy = std::make_shared<PredefinedPotentialEnergies::LinearPotentialEnergy>(fext);
 
     std::shared_ptr<NonlinearOptimization::PotentialEnergies> energyAll = std::make_shared<NonlinearOptimization::PotentialEnergies>(n3);
@@ -601,7 +650,11 @@ int main(int argc, char *argv[])
     energyAll->printEnergy(u);
 
     NonlinearOptimization::NewtonSolver solver(u.data(), solverParam, energyAll, std::vector<int>(), nullptr);
-    solver.solve(u.data(), solverMaxIter, solverEps, 2);
+    const int solverStatus = solver.solve(u.data(), solverMaxIter, solverEps, 2);
+    if (solverStatus == NonlinearOptimization::NewtonSolver::SOLVE_NUMERICAL_FAILURE || !u.allFinite())
+      throw std::runtime_error("The static solve failed: Newton reported a numerical failure or returned a non-finite state.");
+    if (solverStatus == NonlinearOptimization::NewtonSolver::SOLVE_NOT_CONVERGED)
+      SPDLOG_LOGGER_WARN(Logging::lgr(), "The static solve stopped before converging; the result may be inaccurate.");
 
     ES::VXd x = restPosition + u;
 
@@ -612,8 +665,17 @@ int main(int argc, char *argv[])
     for (int vi = 0; vi < meshOut.numVertices(); vi++) {
       meshOut.pos(vi) = xsurf.segment<3>(vi * 3);
     }
-    meshOut.save(outputFolder);
+    // `output` names the result mesh of a static solve.
+    if (const std::filesystem::path folder = std::filesystem::path(outputFolder).parent_path(); !folder.empty())
+      std::filesystem::create_directories(folder);
+    if (!meshOut.save(outputFolder))
+      throw std::runtime_error("Failed to save surface mesh: " + outputFolder);
   }
 
   return 0;
+}
+catch (const std::exception &err) {
+  // Report config and runtime errors instead of terminating.
+  std::cerr << err.what() << std::endl;
+  return 1;
 }

@@ -1,3 +1,6 @@
+import importlib.util
+import runpy
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -6,8 +9,24 @@ import pytest
 import pypgo
 
 
-EXAMPLES_DIR = Path(__file__).resolve().parents[2] / "examples"
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+EXAMPLES_DIR = PROJECT_ROOT / "examples"
 TORUS_VEG = EXAMPLES_DIR / "torus.veg"
+SCRIPTS_DIR = PROJECT_ROOT / "src" / "python" / "pypgo"
+
+TET_VERTICES = np.array(
+    [
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+    ],
+    dtype=np.float32,
+)
+TET_ELEMENTS = np.array([[0, 1, 2, 3]], dtype=np.int32)
+
+TRI_VERTICES = TET_VERTICES[:3].copy()
+TRI_ELEMENTS = np.array([[0, 1, 2]], dtype=np.int32)
 
 
 def _load_torus_mesh():
@@ -102,3 +121,164 @@ def test_python_api_smoke_workflow():
         assert repeated_vertices.shape[0] == vertices.shape[0] * 10
     finally:
         pypgo.destroy_tetmeshgeo(tetmesh)
+
+
+def _create_unit_tetmesh(elements=TET_ELEMENTS):
+    return pypgo.create_tetmesh(
+        TET_VERTICES.ravel(),
+        elements.ravel(),
+        1.0e5,
+        0.45,
+        1000.0,
+    )
+
+
+def test_tetmesh_update_and_file_round_trip(tmp_path: Path):
+    tetmesh = _create_unit_tetmesh()
+    translated_vertices = TET_VERTICES + np.array([1.0, 2.0, 3.0], dtype=np.float32)
+    updated_tetmesh = pypgo.update_tetmesh_vertices(tetmesh, translated_vertices)
+    output_path = tmp_path / "unit-tet.veg"
+
+    try:
+        # The caller's array keeps its shape.
+        assert translated_vertices.shape == (4, 3)
+        np.testing.assert_allclose(
+            pypgo.get_tetmesh_vertex_positions(updated_tetmesh),
+            translated_vertices,
+        )
+        np.testing.assert_allclose(
+            pypgo.get_tetmesh_vertex_positions(tetmesh),
+            TET_VERTICES,
+        )
+        np.testing.assert_array_equal(
+            pypgo.get_tetmesh_element_indices(updated_tetmesh),
+            TET_ELEMENTS,
+        )
+        pypgo.save_tetmesh_to_file(updated_tetmesh, str(output_path))
+
+        loaded_tetmesh = pypgo.create_tetmesh_from_file(str(output_path))
+        try:
+            np.testing.assert_allclose(
+                pypgo.get_tetmesh_vertex_positions(loaded_tetmesh),
+                translated_vertices,
+            )
+            np.testing.assert_array_equal(
+                pypgo.get_tetmesh_element_indices(loaded_tetmesh),
+                TET_ELEMENTS,
+            )
+        finally:
+            pypgo.destroy_tetmesh(loaded_tetmesh)
+    finally:
+        pypgo.destroy_tetmesh(updated_tetmesh)
+        pypgo.destroy_tetmesh(tetmesh)
+
+
+def test_tetmesh_update_rejects_wrong_vertex_count():
+    tetmesh = _create_unit_tetmesh()
+    try:
+        with pytest.raises(ValueError, match="row count"):
+            pypgo.update_tetmesh_vertices(tetmesh, TET_VERTICES[:3])
+        with pytest.raises(ValueError, match="shape"):
+            pypgo.update_tetmesh_vertices(tetmesh, TET_VERTICES.ravel())
+    finally:
+        pypgo.destroy_tetmesh(tetmesh)
+
+
+def test_tetmesh_update_rejects_a_null_handle():
+    with pytest.raises(ValueError, match="null"):
+        pypgo.update_tetmesh_vertices(pypgo.TetMesh(), TET_VERTICES)
+
+
+def test_tetmesh_creation_forcecasts_integer_elements():
+    tetmesh = _create_unit_tetmesh(TET_ELEMENTS.astype(np.int64))
+    try:
+        np.testing.assert_array_equal(
+            pypgo.get_tetmesh_element_indices(tetmesh),
+            TET_ELEMENTS,
+        )
+    finally:
+        pypgo.destroy_tetmesh(tetmesh)
+
+
+def test_mesh_creation_rejects_malformed_flat_arrays():
+    with pytest.raises(ValueError, match="multiple of 3"):
+        pypgo.create_tetmeshgeo(
+            TET_VERTICES.ravel()[:-1],
+            TET_ELEMENTS.ravel(),
+        )
+
+    with pytest.raises(ValueError, match="multiple of 4"):
+        pypgo.create_tetmesh(
+            TET_VERTICES.ravel(),
+            TET_ELEMENTS.ravel()[:-1],
+            1.0e5,
+            0.45,
+            1000.0,
+        )
+
+    with pytest.raises(ValueError, match="multiple of 3"):
+        pypgo.create_trimeshgeo(
+            TRI_VERTICES.ravel(),
+            TRI_ELEMENTS.ravel()[:-1],
+        )
+
+
+def test_run_sim_from_config_reports_a_missing_config(tmp_path: Path):
+    assert pypgo.run_sim_from_config(str(tmp_path / "missing.json")) != 0
+
+
+def _load_script(name: str):
+    # The command-line scripts live next to the extension sources and are not
+    # installed as modules, so load them from their files.
+    spec = importlib.util.spec_from_file_location(f"_pgo_script_{name}", SCRIPTS_DIR / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_run_sim_script_forwards_the_config_and_status(monkeypatch: pytest.MonkeyPatch):
+    calls = []
+
+    def fake_run_sim_from_config(config):
+        calls.append(config)
+        return 3
+
+    monkeypatch.setattr(pypgo, "run_sim_from_config", fake_run_sim_from_config)
+    module = _load_script("pgo_run_sim")
+    assert module.main(["config.json"]) == 3
+    assert calls == ["config.json"]
+
+    # Run as a script, the status becomes the process exit code.
+    monkeypatch.setattr(sys, "argv", ["pgo_run_sim.py", "config.json"])
+    with pytest.raises(SystemExit) as exit_info:
+        runpy.run_path(str(SCRIPTS_DIR / "pgo_run_sim.py"), run_name="__main__")
+    assert exit_info.value.code == 3
+
+
+def test_dump_abc_script_forwards_the_arguments_and_status(monkeypatch: pytest.MonkeyPatch):
+    calls = []
+
+    def fake_convert_animation_to_abc(config, output_folder):
+        calls.append((config, output_folder))
+        return 1
+
+    monkeypatch.setattr(pypgo, "convert_animation_to_abc", fake_convert_animation_to_abc)
+    module = _load_script("pgo_dump_abc")
+    assert module.main(["anim.json", "out"]) == 1
+    assert calls == [("anim.json", "out")]
+
+
+@pytest.mark.parametrize(
+    "script, argv",
+    [
+        ("pgo_run_sim", []),
+        ("pgo_dump_abc", []),
+        ("pgo_dump_abc", ["anim.json"]),
+    ],
+)
+def test_scripts_print_usage_for_missing_arguments(script: str, argv, capsys: pytest.CaptureFixture):
+    module = _load_script(script)
+    with pytest.raises(SystemExit) as exit_info:
+        module.main(argv)
+    assert exit_info.value.code == 2
+    assert "usage:" in capsys.readouterr().err

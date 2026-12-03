@@ -20,6 +20,7 @@
 #include "triMeshGeo.h"
 #include "volumetricMesh.h"
 
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <cstdlib>
@@ -30,6 +31,10 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+
+#ifndef _WIN32
+#  include <sys/wait.h>
+#endif
 
 namespace
 {
@@ -49,7 +54,9 @@ constexpr const char *kShellJsonPath = LIBPGO_TEST_SHELL_JSON;
 
 std::string quotePath(const fs::path &path)
 {
-  return "\"" + path.string() + "\"";
+  // Forward slashes are accepted by Windows command-line tools and do not
+  // become accidental escape sequences when this helper is used in JSON.
+  return "\"" + path.generic_string() + "\"";
 }
 
 std::string shellExecutable(const fs::path &path)
@@ -64,6 +71,19 @@ std::string shellExecutable(const fs::path &path)
 int runCommand(const std::string &command)
 {
   return std::system(command.c_str());
+}
+
+// Exit code of a runCommand() result, or -1 when the process did not exit
+// normally (for example when it was killed by a signal such as SIGSEGV).
+int exitCodeOf(int commandStatus)
+{
+#ifdef _WIN32
+  return commandStatus;
+#else
+  if (commandStatus == -1 || !WIFEXITED(commandStatus))
+    return -1;
+  return WEXITSTATUS(commandStatus);
+#endif
 }
 
 class ScopedTempDir
@@ -135,6 +155,72 @@ fs::path runShellSimBinaryPath()
     return {};
 
   return fs::path(PGO_TEST_RUN_SHELL_SIM_BIN);
+}
+
+fs::path runSimBinaryPath()
+{
+#ifdef PGO_TEST_RUN_SIM_BIN
+  return fs::path(PGO_TEST_RUN_SIM_BIN);
+#else
+  return {};
+#endif
+}
+
+// A dynamic runSim configuration on the tet box with the example floor as an
+// external object; tests adjust the fields under test.
+nlohmann::json makeRunSimBoxConfig(const fs::path &outputPath, int numTimesteps, double contactStiffness,
+  const fs::path &fixedVertexFile = {}, const std::array<double, 3> &fixedMovement = { 0.0, 0.0, 0.0 })
+{
+  nlohmann::json config;
+  config["tet-mesh"] = fs::path(kTetBoxVegPath).generic_string();
+  config["surface-mesh"] = fs::path(kTetBoxObjPath).generic_string();
+  config["fixed-vertices"] = nlohmann::json::array();
+  if (!fixedVertexFile.empty()) {
+    config["fixed-vertices"].push_back({ { "filename", fixedVertexFile.generic_string() },
+      { "movement", fixedMovement }, { "coeff", 1e5 } });
+  }
+  config["external-objects"] = nlohmann::json::array({ { { "filename", (tetExampleDir().parent_path() / "bottom.obj").generic_string() },
+    { "movement", { 0.0, 0.01, 0.0 } } } });
+  config["g"] = { 0.0, -9.81, 0.0 };
+  config["init-vel"] = { 0.0, 0.0, 0.0 };
+  config["init-disp"] = { 0.0, 0.0, 0.0 };
+  config["scale"] = 1.0;
+  config["timestep"] = 0.001;
+  config["num-timestep"] = numTimesteps;
+  config["damping-params"] = { 0.0, 0.0 };
+  config["sim-type"] = "dynamic";
+  config["contact-stiffness"] = contactStiffness;
+  config["contact-sample"] = 2;
+  config["contact-friction-coeff"] = 0.0;
+  config["contact-vel-eps"] = 1e-5;
+  config["solver-eps"] = 1e-4;
+  config["solver-max-iter"] = 10;
+  config["elastic-material"] = "stable-neo";
+  config["dump-interval"] = 1;
+  config["output"] = outputPath.generic_string();
+  return config;
+}
+
+int runSimWithConfig(const fs::path &binary, const fs::path &configPath, const nlohmann::json &config)
+{
+  writeTextFile(configPath, config.dump(2));
+  return exitCodeOf(runCommand(shellExecutable(binary) + " " + quotePath(configPath)));
+}
+
+ES::MXd readState(const fs::path &statePath)
+{
+  ES::MXd state;
+  EXPECT_TRUE(fs::exists(statePath)) << statePath;
+  EXPECT_EQ(ES::readMatrix(statePath.string().c_str(), state), 0) << statePath;
+  return state;
+}
+
+void expectFiniteState(const fs::path &statePath, Eigen::Index rows)
+{
+  const ES::MXd state = readState(statePath);
+  EXPECT_EQ(state.rows(), rows);
+  EXPECT_EQ(state.cols(), 3);
+  EXPECT_TRUE(state.allFinite()) << statePath;
 }
 
 std::string makeShellSimConfig(const fs::path &surfaceMeshPath, const fs::path &fixedVerticesPath,
@@ -339,7 +425,7 @@ TEST(RunSimVolumeMeshIOGTest, AcceptsLegacyTetMeshKey)
 {
   const VolumeMeshInputConfig config = parseConfig("tet-mesh", "box.veg", tetConfigPath());
   EXPECT_EQ(config.configKey, "tet-mesh");
-  EXPECT_EQ(config.meshFilename, kTetBoxVegPath);
+  EXPECT_EQ(fs::path(config.meshFilename), fs::path(kTetBoxVegPath));
   EXPECT_EQ(config.expectedElementType, VolumetricMesh::TET);
 
   pgo::VolumetricMeshes::TetMesh referenceMesh(kTetBoxVegPath);
@@ -353,7 +439,7 @@ TEST(RunSimVolumeMeshIOGTest, AcceptsCubicMeshKey)
 {
   const VolumeMeshInputConfig config = parseConfig("cubic-mesh", "box.veg", cubicConfigPath());
   EXPECT_EQ(config.configKey, "cubic-mesh");
-  EXPECT_EQ(config.meshFilename, kCubicBoxVegPath);
+  EXPECT_EQ(fs::path(config.meshFilename), fs::path(kCubicBoxVegPath));
   EXPECT_EQ(config.expectedElementType, VolumetricMesh::CUBIC);
 
   pgo::VolumetricMeshes::CubicMesh referenceMesh(kCubicBoxVegPath);
@@ -394,6 +480,29 @@ TEST(RunSimVolumeMeshIOGTest, RejectsTetFileBoundToCubicKey)
     "expects a cubic volumetric mesh");
 }
 
+TEST(RunSimVolumeMeshIOGTest, RejectsAMissingBinaryMeshFile)
+{
+  // A .vegb that cannot be opened is an error the caller reports, not a
+  // silent exit with status 0.
+  VolumeMeshInputConfig config = parseConfig("tet-mesh", "box.veg", tetConfigPath());
+  config.meshFilename = (fs::temp_directory_path() / "no-such-mesh-for-runSim-gtest.vegb").string();
+  expectInvalidArgumentContaining(
+    [&]() { (void)pgo::RunSim::loadValidatedVolumeMesh(config, 1.0); },
+    "Failed to determine volumetric mesh type");
+}
+
+TEST(RunSimVolumeMeshIOGTest, RejectsFixedVertexAndExternalObjectEntriesWithoutAFilename)
+{
+  pgo::ConfigFileJSON config;
+  ASSERT_TRUE(config.open(tetConfigPath().c_str()));
+  config.handle()["fixed-vertices"] = nlohmann::json::array({ { { "movement", { 0.0, 0.0, 0.0 } }, { "coeff", 1.0 } } });
+  expectInvalidArgumentContaining([&]() { (void)pgo::RunSim::resolveRunSimPaths(config); }, "fixed-vertices");
+
+  config.handle()["fixed-vertices"] = nlohmann::json::array();
+  config.handle()["external-objects"] = nlohmann::json::array({ { { "filename", 3 }, { "movement", { 0.0, 0.0, 0.0 } } } });
+  expectInvalidArgumentContaining([&]() { (void)pgo::RunSim::resolveRunSimPaths(config); }, "external-objects");
+}
+
 TEST(RunSimVolumeMeshIOGTest, RejectsCubicFileBoundToTetKey)
 {
   const VolumeMeshInputConfig config = parseConfig("tet-mesh", "box.veg", cubicConfigPath());
@@ -413,12 +522,12 @@ TEST(RunSimVolumeMeshIOGTest, ResolvesCubicExamplePathsAgainstConfigDirectory)
   config.handle()["external-objects"] = nlohmann::json::array({ { { "filename", "../bottom.obj" }, { "movement", { 0.0, 0.0, 0.0 } } } });
 
   const ResolvedRunSimPaths paths = resolvePaths(config, cubicConfigPath());
-  EXPECT_EQ(paths.surfaceMeshFilename, kCubicBoxObjPath);
-  EXPECT_EQ(paths.outputPath, (cubicExampleDir() / "ret-cubic-box").string());
+  EXPECT_EQ(fs::path(paths.surfaceMeshFilename), fs::path(kCubicBoxObjPath));
+  EXPECT_EQ(fs::path(paths.outputPath), cubicExampleDir() / "ret-cubic-box");
   ASSERT_EQ(paths.fixedVertexFilenames.size(), 1u);
-  EXPECT_EQ(paths.fixedVertexFilenames[0], (cubicExampleDir() / "fixed.txt").string());
+  EXPECT_EQ(fs::path(paths.fixedVertexFilenames[0]), cubicExampleDir() / "fixed.txt");
   ASSERT_EQ(paths.externalObjectFilenames.size(), 1u);
-  EXPECT_EQ(paths.externalObjectFilenames[0], (cubicExampleDir() / "../bottom.obj").lexically_normal().string());
+  EXPECT_EQ(fs::path(paths.externalObjectFilenames[0]), (cubicExampleDir() / "../bottom.obj").lexically_normal());
 }
 
 TEST(RunSimVolumeMeshIOGTest, ResolvesLegacyTetExamplePathsAgainstConfigDirectory)
@@ -431,10 +540,10 @@ TEST(RunSimVolumeMeshIOGTest, ResolvesLegacyTetExamplePathsAgainstConfigDirector
   config.handle()["external-objects"] = nlohmann::json::array({ { { "filename", "../bottom.obj" }, { "movement", { 0.0, 0.0, 0.0 } } } });
 
   const ResolvedRunSimPaths paths = resolvePaths(config, tetConfigPath());
-  EXPECT_EQ(paths.surfaceMeshFilename, kTetBoxObjPath);
-  EXPECT_EQ(paths.outputPath, (tetExampleDir() / "ret-box").string());
+  EXPECT_EQ(fs::path(paths.surfaceMeshFilename), fs::path(kTetBoxObjPath));
+  EXPECT_EQ(fs::path(paths.outputPath), tetExampleDir() / "ret-box");
   ASSERT_EQ(paths.externalObjectFilenames.size(), 1u);
-  EXPECT_EQ(paths.externalObjectFilenames[0], (tetExampleDir() / "../bottom.obj").lexically_normal().string());
+  EXPECT_EQ(fs::path(paths.externalObjectFilenames[0]), (tetExampleDir() / "../bottom.obj").lexically_normal());
 }
 
 TEST(RunSimCliLoggingGTest, DerivesDefaultLogPathFromConfigPath)
@@ -703,4 +812,205 @@ TEST(RunSimVolumeMeshIOGTest, SelfContactRejectsMalformedEmbeddingArrays)
       input.surfaceMesh.positions(), input.surfaceMesh.triangles(), input.nDOFs,
       1, &input.embeddingVertexIndices, &input.embeddingWeights);
   }, "embedding");
+}
+
+TEST(RunShellSimCliGTest, MissingConfigExitsWithError)
+{
+  const fs::path binary = runShellSimBinaryPath();
+  ASSERT_FALSE(binary.empty());
+  ASSERT_TRUE(fs::exists(binary));
+
+  ScopedTempDir tempDir;
+  const fs::path missingConfig = tempDir.path() / "does-not-exist.json";
+  EXPECT_EQ(exitCodeOf(runCommand(shellExecutable(binary) + " " + quotePath(missingConfig))), 1);
+}
+
+TEST(RunShellSimCliGTest, SingleTimestepRunWritesAFiniteState)
+{
+  const fs::path binary = runShellSimBinaryPath();
+  ASSERT_FALSE(binary.empty());
+  ASSERT_TRUE(fs::exists(binary));
+
+  ScopedTempDir tempDir;
+  const fs::path configPath = tempDir.path() / "shell-one-step.json";
+  const fs::path outputDir = tempDir.path() / "shell-output";
+  const fs::path surfaceMeshPath = shellExampleDir() / "shell.obj";
+  const fs::path fixedVerticesPath = shellExampleDir() / "shell-fixed.txt";
+
+  // One time step used to interpolate the attachment targets with 0 / 0.
+  writeTextFile(configPath, makeShellSimConfig(surfaceMeshPath, fixedVerticesPath, outputDir, 1, 1));
+  ASSERT_EQ(exitCodeOf(runCommand(shellExecutable(binary) + " " + quotePath(configPath))), 0);
+
+  pgo::Mesh::TriMeshGeo mesh;
+  ASSERT_TRUE(mesh.load(surfaceMeshPath.string()));
+  expectFiniteState(outputDir / "deform0000.u", mesh.numVertices() * 3);
+  EXPECT_TRUE(fs::exists(outputDir / "ret0000.obj"));
+}
+
+TEST(RunShellSimCliGTest, InvalidRestartStateAndConfigEntriesAreRejected)
+{
+  const fs::path binary = runShellSimBinaryPath();
+  ASSERT_FALSE(binary.empty());
+  ASSERT_TRUE(fs::exists(binary));
+
+  ScopedTempDir tempDir;
+  const fs::path configPath = tempDir.path() / "shell-invalid.json";
+  const fs::path outputDir = tempDir.path() / "shell-output";
+  const fs::path surfaceMeshPath = shellExampleDir() / "shell.obj";
+  const fs::path fixedVerticesPath = shellExampleDir() / "shell-fixed.txt";
+  const std::string command = shellExecutable(binary) + " " + quotePath(configPath);
+
+  // runShellSim resumes from the latest deformNNNN.u; one with the wrong shape
+  // is an error instead of a state to continue from.
+  writeTextFile(configPath, makeShellSimConfig(surfaceMeshPath, fixedVerticesPath, outputDir, 1, 1));
+  fs::create_directories(outputDir);
+  ASSERT_EQ(ES::writeMatrix((outputDir / "deform0000.u").string().c_str(), ES::MXd::Zero(2, 2).eval()), 0);
+  EXPECT_EQ(exitCodeOf(runCommand(command)), 1);
+  fs::remove_all(outputDir);
+
+  nlohmann::json config = nlohmann::json::parse(makeShellSimConfig(surfaceMeshPath, fixedVerticesPath, outputDir, 1, 1));
+  config["fixed-vertices"][0].erase("coeff");
+  writeTextFile(configPath, config.dump(2));
+  EXPECT_EQ(exitCodeOf(runCommand(command)), 1);
+
+  config = nlohmann::json::parse(makeShellSimConfig(surfaceMeshPath, fixedVerticesPath, outputDir, 1, 0));
+  writeTextFile(configPath, config.dump(2));
+  EXPECT_EQ(exitCodeOf(runCommand(command)), 1);
+}
+
+TEST(RunSimCliGTest, MissingConfigAndMalformedEntriesExitWithError)
+{
+  const fs::path binary = runSimBinaryPath();
+  if (binary.empty())
+    GTEST_SKIP() << "PGO_TEST_RUN_SIM_BIN is not defined for this test target.";
+  ASSERT_TRUE(fs::exists(binary));
+
+  ScopedTempDir tempDir;
+  const fs::path missingConfig = tempDir.path() / "does-not-exist.json";
+  EXPECT_EQ(exitCodeOf(runCommand(shellExecutable(binary) + " " + quotePath(missingConfig))), 1);
+
+  const fs::path configPath = tempDir.path() / "box.json";
+  const fs::path fixedFile = tempDir.path() / "fixed.txt";
+  writeTextFile(fixedFile, "0\n");
+
+  nlohmann::json missingCoeff = makeRunSimBoxConfig(tempDir.path() / "out", 1, 0.0, fixedFile);
+  missingCoeff["fixed-vertices"][0].erase("coeff");
+  EXPECT_EQ(runSimWithConfig(binary, configPath, missingCoeff), 1);
+
+  writeTextFile(fixedFile, "0\n100000\n");
+  EXPECT_EQ(runSimWithConfig(binary, configPath, makeRunSimBoxConfig(tempDir.path() / "out", 1, 0.0, fixedFile)), 1);
+
+  nlohmann::json zeroDumpInterval = makeRunSimBoxConfig(tempDir.path() / "out", 1, 0.0);
+  zeroDumpInterval["dump-interval"] = 0;
+  EXPECT_EQ(runSimWithConfig(binary, configPath, zeroDumpInterval), 1);
+}
+
+TEST(RunSimCliGTest, ExternalObjectsWithZeroContactStiffnessDoNotCrash)
+{
+  const fs::path binary = runSimBinaryPath();
+  if (binary.empty())
+    GTEST_SKIP() << "PGO_TEST_RUN_SIM_BIN is not defined for this test target.";
+  ASSERT_TRUE(fs::exists(binary));
+
+  ScopedTempDir tempDir;
+  const fs::path outputDir = tempDir.path() / "out";
+  // contact-stiffness 0 disables the contact handler while the external object
+  // (and its per-frame movement) stays in the config.
+  ASSERT_EQ(runSimWithConfig(binary, tempDir.path() / "no-contact.json", makeRunSimBoxConfig(outputDir, 2, 0.0)), 0);
+
+  pgo::VolumetricMeshes::TetMesh tetMesh(kTetBoxVegPath);
+  expectFiniteState(outputDir / "deform0001.u", tetMesh.getNumVertices() * 3);
+}
+
+TEST(RunSimCliGTest, SingleStepRunAppliesTheFullMovementWithoutNaN)
+{
+  const fs::path binary = runSimBinaryPath();
+  if (binary.empty())
+    GTEST_SKIP() << "PGO_TEST_RUN_SIM_BIN is not defined for this test target.";
+  ASSERT_TRUE(fs::exists(binary));
+
+  ScopedTempDir tempDir;
+  const fs::path outputDir = tempDir.path() / "out";
+  const fs::path fixedFile = tempDir.path() / "fixed.txt";
+  writeTextFile(fixedFile, "0\n");
+
+  // One time step: attachment interpolation and object movement used to
+  // divide by num-timestep - 1 = 0.
+  ASSERT_EQ(runSimWithConfig(binary, tempDir.path() / "one-step.json",
+              makeRunSimBoxConfig(outputDir, 1, 1e5, fixedFile, { 0.0, -0.02, 0.0 })),
+    0);
+
+  pgo::VolumetricMeshes::TetMesh tetMesh(kTetBoxVegPath);
+  const fs::path statePath = outputDir / "deform0000.u";
+  expectFiniteState(statePath, tetMesh.getNumVertices() * 3);
+  // The pulled vertex moved toward its full target within the single step.
+  EXPECT_LT(readState(statePath)(1, 0), 0.0);
+}
+
+// restart-from-u=true resumes from the latest deformNNNN.u in the output
+// directory; the default starts at frame 0 and overwrites saved frames.
+TEST(RunSimCliGTest, FollowsRestartFromU)
+{
+  const fs::path binary = runSimBinaryPath();
+  if (binary.empty())
+    GTEST_SKIP() << "PGO_TEST_RUN_SIM_BIN is not defined for this test target.";
+  ASSERT_TRUE(fs::exists(binary));
+
+  ScopedTempDir tempDir;
+  const fs::path configPath = tempDir.path() / "restart.json";
+  const fs::path outputDir = tempDir.path() / "out";
+  nlohmann::json config = makeRunSimBoxConfig(outputDir, 2, 0.0);
+  ASSERT_EQ(runSimWithConfig(binary, configPath, config), 0);
+  const ES::MXd fresh = readState(outputDir / "deform0001.u");
+  ASSERT_GT(fresh.rows(), 0);
+
+  // Mark the saved frame 1 with a rigid 1 m shift in x (no contact, so the
+  // shift carries over to every later frame that starts from it).
+  ES::MXd marked = fresh;
+  for (Eigen::Index row = 0; row < marked.rows(); row += 3)
+    marked(row, 0) += 1.0;
+  ASSERT_EQ(ES::writeMatrix((outputDir / "deform0001.u").string().c_str(), marked), 0);
+
+  config["num-timestep"] = 3;
+  config["restart-from-u"] = true;
+  ASSERT_EQ(runSimWithConfig(binary, configPath, config), 0);
+  EXPECT_GT(readState(outputDir / "deform0002.u")(0, 0), 0.5);
+  EXPECT_EQ(readState(outputDir / "deform0001.u"), marked);
+
+  config["restart-from-u"] = false;
+  ASSERT_EQ(runSimWithConfig(binary, configPath, config), 0);
+  EXPECT_LT(std::abs(readState(outputDir / "deform0002.u")(0, 0)), 0.5);
+  EXPECT_LT((readState(outputDir / "deform0001.u") - fresh).cwiseAbs().maxCoeff(), 1e-9);
+
+  // A restart state with the wrong shape is an error.
+  ASSERT_EQ(ES::writeMatrix((outputDir / "deform0002.u").string().c_str(), ES::MXd::Zero(2, 2).eval()), 0);
+  config["restart-from-u"] = true;
+  EXPECT_EQ(runSimWithConfig(binary, configPath, config), 1);
+
+  config["sim-type"] = "static";
+  config["output"] = (tempDir.path() / "static" / "result.obj").generic_string();
+  EXPECT_EQ(runSimWithConfig(binary, configPath, config), 1);
+}
+
+TEST(RunSimCliGTest, StaticSolveCreatesTheResultFolder)
+{
+  const fs::path binary = runSimBinaryPath();
+  if (binary.empty())
+    GTEST_SKIP() << "PGO_TEST_RUN_SIM_BIN is not defined for this test target.";
+  ASSERT_TRUE(fs::exists(binary));
+
+  ScopedTempDir tempDir;
+  // Attach every vertex so the static solve is well posed.
+  pgo::VolumetricMeshes::TetMesh tetMesh(kTetBoxVegPath);
+  std::ostringstream fixedVertices;
+  for (int vi = 0; vi < tetMesh.getNumVertices(); vi++)
+    fixedVertices << vi << "\n";
+  const fs::path fixedFile = tempDir.path() / "fixed.txt";
+  writeTextFile(fixedFile, fixedVertices.str());
+
+  const fs::path resultPath = tempDir.path() / "static" / "result.obj";
+  nlohmann::json config = makeRunSimBoxConfig(resultPath, 1, 0.0, fixedFile);
+  config["sim-type"] = "static";
+  ASSERT_EQ(runSimWithConfig(binary, tempDir.path() / "static.json", config), 0);
+  EXPECT_TRUE(fs::exists(resultPath));
 }
