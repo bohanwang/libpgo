@@ -15,13 +15,14 @@ using namespace pgo::AnimationIO;
 namespace ES = EigenSupport;
 
 int AnimationLoader::load(const char *filename)
-{
+try {
   ConfigFileJSON jconfig;
   if (jconfig.open(filename) == false) {
     return 1;
   }
 
-  int saveCacheGlobal = 1;
+  // The displacement cache is opt-in: it is keyed only by the mesh name.
+  int saveCacheGlobal = 0;
   if (jconfig.exist("save-cache"))
     saveCacheGlobal = jconfig.getInt("save-cache");
 
@@ -136,8 +137,10 @@ int AnimationLoader::load(const char *filename)
 
     // <name>-uAll.u next to the config caches the driving displacements
     // (rows: driving DOFs, columns: frames, before displacement scaling).
-    // save-cache (default 1) enables both writing and reusing it; names
-    // containing "temp" never use the cache.
+    // "save-cache": 1 enables both writing and reusing it; names containing
+    // "temp" never use the cache. A cache older than the config, the driving
+    // mesh or any sequence file that still exists is rebuilt, as is one that
+    // cannot be read or has the wrong size.
     std::string uCacheFilename = jconfig.resolvePath(fmt::format("{}-uAll.u", aseq.name));
     size_t foundTemp = aseq.name.find("temp");
     int saveCache = saveCacheGlobal;
@@ -146,22 +149,51 @@ int AnimationLoader::load(const char *filename)
         saveCache = 0;
     }
 
+    auto cacheIsCurrent = [&]() {
+      std::error_code ec;
+      const auto cacheTime = std::filesystem::last_write_time(uCacheFilename, ec);
+      if (ec)
+        return false;
+      std::vector<std::string> inputs{ filename, aseq.drivingMeshFilename };
+      if (aseq.sequenceType == "objmesh") {
+        for (int i = aseq.sequenceRange[0]; i < aseq.sequenceRange[1]; i++)
+          inputs.push_back(fmt::format(fmt::runtime(aseq.sequenceName), i));
+      }
+      else {
+        inputs.push_back(aseq.sequenceName);
+      }
+      for (const std::string &input : inputs) {
+        const auto inputTime = std::filesystem::last_write_time(input, ec);
+        if (!ec && inputTime > cacheTime)
+          return false;
+      }
+      return true;
+    };
+
+    bool usedCache = false;
     if (saveCache && std::filesystem::exists(uCacheFilename)) {
       ES::MXd cached;
-      if (ES::readMatrix(uCacheFilename.c_str(), cached) != 0) {
-        SPDLOG_LOGGER_ERROR(Logging::lgr(), "Failed to read displacement cache {}; delete it to rebuild it from the sequence.", uCacheFilename);
-        return 1;
+      bool valid = false;
+      if (cacheIsCurrent()) {
+        try {
+          valid = ES::readMatrix(uCacheFilename.c_str(), cached) == 0 && cached.rows() == n3 && cached.cols() == numFrames;
+        }
+        catch (const std::exception &) {
+          valid = false;
+        }
       }
-      if (cached.rows() != n3 || cached.cols() != numFrames) {
-        SPDLOG_LOGGER_ERROR(Logging::lgr(),
-          "Displacement cache {} is {}x{} but the sequence needs {}x{}; delete it to rebuild it from the sequence.",
-          uCacheFilename, cached.rows(), cached.cols(), n3, numFrames);
-        return 1;
+      if (valid) {
+        SPDLOG_LOGGER_INFO(Logging::lgr(), "Using cached displacements from {}", uCacheFilename);
+        aseq.drivingDisplacements = cached;
+        usedCache = true;
       }
-      SPDLOG_LOGGER_INFO(Logging::lgr(), "Using cached displacements from {}", uCacheFilename);
-      aseq.drivingDisplacements = cached;
+      else {
+        SPDLOG_LOGGER_WARN(Logging::lgr(), "Displacement cache {} is out of date, unreadable or the wrong size; rebuilding it from the sequence.",
+          uCacheFilename);
+      }
     }
-    else {
+
+    if (!usedCache) {
       aseq.drivingDisplacements.resize(n3, numFrames);
 
       if (aseq.sequenceType == "objmesh") {
@@ -303,6 +335,10 @@ int AnimationLoader::load(const char *filename)
   }
 
   return 0;
+}
+catch (const std::exception &e) {
+  SPDLOG_LOGGER_ERROR(Logging::lgr(), "Failed to load animation {}: {}", filename, e.what());
+  return 1;
 }
 
 int AnimationLoader::saveABC(const char *prefix)

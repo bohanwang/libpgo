@@ -903,6 +903,16 @@ TEST(RunSimCliGTest, MissingConfigAndMalformedEntriesExitWithError)
   nlohmann::json zeroDumpInterval = makeRunSimBoxConfig(tempDir.path() / "out", 1, 0.0);
   zeroDumpInterval["dump-interval"] = 0;
   EXPECT_EQ(runSimWithConfig(binary, configPath, zeroDumpInterval), 1);
+
+  // The .veg parser reports a malformed material by throwing an int, which
+  // used to terminate runSim instead of exiting with an error.
+  const fs::path badMesh = tempDir.path() / "bad-material.veg";
+  writeTextFile(badMesh, "*VERTICES\n4 3 0 0\n1 0 0 0\n2 1 0 0\n3 0 1 0\n4 0 0 1\n*ELEMENTS\nTET\n1 4 0\n1 1 2 3 4\n"
+                         "*MATERIAL m\nENU, 1000\n*REGION\nallElements, m\n");
+  nlohmann::json badMaterial = makeRunSimBoxConfig(tempDir.path() / "out", 1, 0.0);
+  badMaterial["tet-mesh"] = badMesh.generic_string();
+  badMaterial["external-objects"] = nlohmann::json::array();
+  EXPECT_EQ(runSimWithConfig(binary, configPath, badMaterial), 1);
 }
 
 TEST(RunSimCliGTest, ExternalObjectsWithZeroContactStiffnessDoNotCrash)

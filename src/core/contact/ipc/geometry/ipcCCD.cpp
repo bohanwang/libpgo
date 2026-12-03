@@ -163,13 +163,16 @@ static double additiveCCD(const V12d &original, const V12d &motion,
   for (long iteration = 0; iteration < ACCD_MAX_ITER; ++iteration) {
     const WideState current = initial + static_cast<long double>(time) * displacement;
     // A fixed axis separating both primitives throughout the remaining
-    // endpoint hull proves the entire remaining linear motion clear.
-    if (distanceLowerBound(current, poseError(time), pointTriangle, &endPose, &endError) > minDistance)
+    // endpoint hull proves the entire remaining linear motion clear. The test
+    // only accepts early and costs several plain separation bounds, so it runs
+    // on iterations 0, 1, 2, 4, 8, ... rather than on every step.
+    if ((iteration & (iteration - 1)) == 0 &&
+      distanceLowerBound(current, poseError(time), pointTriangle, &endPose, &endError) > minDistance)
       return tmax;
-    // Keep advancing internally to prove the entire original chord. If that
-    // proof stalls near contact, return a previously certified step whose
-    // endpoint retains a finite gap, rather than the near-contact proof pose.
-    // The reserve is relative to this query's initial certified clear gap.
+    // Keep advancing to try to prove the entire original chord while the gap
+    // stays above the reserve, recording the certified step whose endpoint
+    // retains a finite gap. The reserve is relative to this query's initial
+    // certified clear gap.
     const long double available = std::nextafter(
       std::nextafter(distance - minDistance, 0.0L) - reserve, 0.0L);
     if (available > 0) {
@@ -179,6 +182,13 @@ static double additiveCCD(const V12d &original, const V12d &motion,
       const double candidate = std::nextafter(static_cast<double>(sum), time);
       if (candidate > safePrefix && candidate < tmax)
         safePrefix = candidate;
+    }
+    else if (safePrefix > 0) {
+      // The gap has used up its reserve, so the certified step cannot grow.
+      // Advancing further could at most prove a near miss, and for sliding
+      // contact (large tangential, small normal motion) it would take up to
+      // ACCD_MAX_ITER iterations. Stop here, as standard ACCD does.
+      return safePrefix;
     }
     const long double lower = std::nextafter((1 - eta) * (distance - minDistance) / speed, 0.0L);
     if (!(lower > 0) || !std::isfinite(lower))

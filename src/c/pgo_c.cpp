@@ -867,6 +867,18 @@ try {
     // that step instead of dividing by zero.
     const double stepDenom = numSimSteps > 1 ? static_cast<double>(numSimSteps - 1) : 1.0;
 
+    // Frame k sees the objects at k / stepDenom of their movement; a single
+    // step uses the full movement, matching the attachments' ratio of 1.
+    if (numSimSteps == 1) {
+      for (size_t eobji = 0; eobji < kinematicObjects.size(); eobji++) {
+        for (int vi = 0; vi < kinematicObjects[eobji].numVertices(); vi++) {
+          kinematicObjects[eobji].pos(vi) += kinematicObjectMovements[eobji];
+        }
+        if (externalContactHandler)
+          externalContactHandler->updateExternalSurface(eobji, kinematicObjectsRef[eobji]);
+      }
+    }
+
     for (int framei = 0; framei < numSimSteps; framei++) {
       intg->clearGeneralImplicitForceModel();
 
@@ -1048,7 +1060,7 @@ catch (...) {
 }
 
 int pgo_convert_animation_to_abc(const char *configFileName, const char *outputFolder)
-{  
+try {
   pgo::Mesh::initPredicates();
   pgo::AnimationIO::AnimationLoader loader;
   if (loader.load(configFileName) != 0) {
@@ -1056,4 +1068,13 @@ int pgo_convert_animation_to_abc(const char *configFileName, const char *outputF
   }
 
   return loader.saveABC(outputFolder);
+}
+catch (const std::exception &err) {
+  // Exceptions must not cross the C boundary.
+  SPDLOG_LOGGER_ERROR(pgo::Logging::lgr(), "{}", err.what());
+  return 1;
+}
+catch (...) {
+  SPDLOG_LOGGER_ERROR(pgo::Logging::lgr(), "pgo_convert_animation_to_abc failed with an unknown error.");
+  return 1;
 }

@@ -1165,18 +1165,18 @@ TEST(RunIPCSimCliGTest, InvalidDynamicRestartStatesAreRejected)
   const fs::path restartPath = outputDir / "deform0000.u";
 
   writeTextFile(restartPath, "not a matrix\n");
-  EXPECT_NE(runCommand(command), 0);
+  EXPECT_EQ(exitCodeOf(runCommand(command)), 1);
 
   ES::MXd wrongSize = ES::MXd::Zero(2, 2);
   ASSERT_EQ(ES::writeMatrix(restartPath.string().c_str(), wrongSize), 0);
-  EXPECT_NE(runCommand(command), 0);
+  EXPECT_EQ(exitCodeOf(runCommand(command)), 1);
 
   pgo::Mesh::TriMeshGeo mesh;
   ASSERT_TRUE(mesh.load((fs::path(kShellExampleDir) / "shell.obj").string()));
   ES::MXd nonFinite = ES::MXd::Zero(mesh.numVertices() * 3, 3);
   nonFinite(0, 0) = std::numeric_limits<double>::quiet_NaN();
   ASSERT_EQ(ES::writeMatrix(restartPath.string().c_str(), nonFinite), 0);
-  EXPECT_NE(runCommand(command), 0);
+  EXPECT_EQ(exitCodeOf(runCommand(command)), 1);
 }
 
 TEST(RunIPCSimSetupGTest, FixedVertexEntriesAreValidated)

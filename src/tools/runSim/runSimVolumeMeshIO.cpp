@@ -93,15 +93,22 @@ std::unique_ptr<VolumetricMeshes::VolumetricMesh> loadValidatedVolumeMesh(const 
   }
 
   std::unique_ptr<VolumetricMeshes::VolumetricMesh> volumetricMesh;
-  switch (actualType) {
-  case VolumetricMesh::TET:
-    volumetricMesh = std::make_unique<VolumetricMeshes::TetMesh>(config.meshFilename.c_str());
-    break;
-  case VolumetricMesh::CUBIC:
-    volumetricMesh = std::make_unique<VolumetricMeshes::CubicMesh>(config.meshFilename.c_str());
-    break;
-  default:
-    throw std::invalid_argument(fmt::format("Unsupported volumetric mesh type for file: {}", config.meshFilename));
+  // The volumetric mesh parsers report malformed files by throwing an int,
+  // which the runners' std::exception handlers would not catch.
+  try {
+    switch (actualType) {
+    case VolumetricMesh::TET:
+      volumetricMesh = std::make_unique<VolumetricMeshes::TetMesh>(config.meshFilename.c_str());
+      break;
+    case VolumetricMesh::CUBIC:
+      volumetricMesh = std::make_unique<VolumetricMeshes::CubicMesh>(config.meshFilename.c_str());
+      break;
+    default:
+      throw std::invalid_argument(fmt::format("Unsupported volumetric mesh type for file: {}", config.meshFilename));
+    }
+  }
+  catch (int code) {
+    throw std::runtime_error(fmt::format("Failed to load volumetric mesh {} (parser error {}).", config.meshFilename, code));
   }
 
   if (scale != 1.0) {

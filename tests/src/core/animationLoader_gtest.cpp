@@ -194,6 +194,56 @@ TEST(AnimationLoaderGTest, DisplacementCacheIsWrittenReusedAndValidated)
   EXPECT_NE(stale.load(configPath.string().c_str()), 0);
 }
 
+TEST(AnimationLoaderGTest, DisplacementCacheIsOffByDefault)
+{
+  ScopedTempDir tempDir;
+  const fs::path dir = tempDir.path() / "anim";
+  const fs::path configPath = dir / "anim.json";
+  writeTriangleSequence(dir, 3);
+  std::string config = triangleConfig(3);
+  const std::string cacheKey = "  \"save-cache\": 0,\n";
+  config.replace(config.find(cacheKey), cacheKey.size(), "");
+  ASSERT_EQ(config.find("save-cache"), std::string::npos);
+  writeTextFile(configPath, config);
+
+  pgo::AnimationIO::AnimationLoader loader;
+  ASSERT_EQ(loader.load(configPath.string().c_str()), 0);
+  EXPECT_FALSE(fs::exists(dir / "tri-uAll.u"));
+}
+
+TEST(AnimationLoaderGTest, DisplacementCacheIsRebuiltWhenTheSequenceChanges)
+{
+  ScopedTempDir tempDir;
+  const fs::path dir = tempDir.path() / "anim";
+  const fs::path configPath = dir / "anim.json";
+  const fs::path cachePath = dir / "tri-uAll.u";
+  writeTriangleSequence(dir, 3);
+  std::string config = triangleConfig(3);
+  config.replace(config.find("\"save-cache\": 0"), 15, "\"save-cache\": 1");
+  writeTextFile(configPath, config);
+
+  pgo::AnimationIO::AnimationLoader first;
+  ASSERT_EQ(first.load(configPath.string().c_str()), 0);
+  ASSERT_TRUE(fs::exists(cachePath));
+  EXPECT_NEAR(first.sequences()[0].drivingDisplacements(3, 2), 0.2, 1e-12);
+
+  // re-export frame 2 with a different motion; the cache is now older than it
+  const fs::path frame2 = dir / "frames" / "frame0002.obj";
+  writeTextFile(frame2, "v 0 0 0\nv 1.5 0 0\nv 0 1 0\nf 1 2 3\n");
+  fs::last_write_time(frame2, fs::last_write_time(cachePath) + std::chrono::seconds(1));
+
+  pgo::AnimationIO::AnimationLoader second;
+  ASSERT_EQ(second.load(configPath.string().c_str()), 0);
+  EXPECT_NEAR(second.sequences()[0].drivingDisplacements(3, 2), 0.5, 1e-12);
+
+  // a corrupt cache is rebuilt from the frames instead of aborting the load
+  writeTextFile(cachePath, "not a matrix");
+  fs::last_write_time(cachePath, fs::last_write_time(frame2) + std::chrono::seconds(1));
+  pgo::AnimationIO::AnimationLoader third;
+  ASSERT_EQ(third.load(configPath.string().c_str()), 0);
+  EXPECT_NEAR(third.sequences()[0].drivingDisplacements(3, 2), 0.5, 1e-12);
+}
+
 TEST(AnimationLoaderGTest, DisplacementFileSequencesLoadAndUnknownTypesFail)
 {
   ScopedTempDir tempDir;

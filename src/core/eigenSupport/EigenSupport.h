@@ -415,6 +415,22 @@ int EigenSupport::readMatrix(const char *filename, Eigen::PlainObjectBase<Derive
 
   if (entrySize != int(sizeof(typename Eigen::PlainObjectBase<Derived>::Scalar))) {
     std::cerr << "entry size mis matched." << std::endl;
+    return 1;
+  }
+
+  // Reject a header that does not match the file before allocating for it.
+  if (nRows < 0 || nCols < 0) {
+    std::cerr << "Invalid matrix size (" << nRows << ',' << nCols << ")." << std::endl;
+    return 1;
+  }
+  const std::streamoff dataStart = infile.tellg();
+  infile.seekg(0, std::ios_base::end);
+  const std::streamoff fileEnd = infile.tellg();
+  infile.seekg(dataStart);
+  const unsigned long long dataBytes = (unsigned long long)nRows * (unsigned long long)nCols * (unsigned long long)entrySize;
+  if (dataStart < 0 || fileEnd < dataStart || dataBytes > (unsigned long long)(fileEnd - dataStart)) {
+    std::cerr << "Matrix file " << filename << " is shorter than its " << nRows << 'x' << nCols << " header." << std::endl;
+    return 1;
   }
 
   if (overwrite) {

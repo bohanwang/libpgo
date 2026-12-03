@@ -363,7 +363,10 @@ try {
 
     ES::VXd psurf = surfaceRestPositions + usurf;
     for (size_t eobji = 0; eobji < kinematicObjects.size(); eobji++) {
-      ES::V3d movement = kinematicObjectMovements[eobji] / stepDenom * (frameStart + 1);
+      // Objects start where the first simulated frame needs them; a single
+      // step uses the full movement, matching the attachments' ratio of 1.
+      const double startRatio = numSimSteps > 1 ? (frameStart + 1) / stepDenom : 1.0;
+      ES::V3d movement = kinematicObjectMovements[eobji] * startRatio;
       for (int vi = 0; vi < kinematicObjects[eobji].numVertices(); vi++) {
         kinematicObjects[eobji].pos(vi) += movement;
       }
