@@ -46,11 +46,15 @@ try {
   }
 
   for (auto &aseq : seqs) {
+    // See AnimationSequence::scaleString for what the three factors scale.
     double embeddedScale = 1, embeddingScale = 1, displacementScale = 1;
     if (aseq.scaleString.length()) {
       int ret = std::sscanf(aseq.scaleString.c_str(), "%lf,%lf,%lf", &embeddedScale, &embeddingScale, &displacementScale);
       PGO_ALOG(ret == 3);
     }
+
+    // driving-mesh rest positions as stored in the file (before scaling)
+    ES::VXd fileRestPositions;
 
     if (aseq.drivingMeshFilename.find(".obj") != std::string::npos) {
       aseq.triMesh = std::make_shared<Mesh::TriMeshGeo>();
@@ -58,6 +62,10 @@ try {
         SPDLOG_LOGGER_ERROR(Logging::lgr(), "Failed to load mesh file: {}", aseq.drivingMeshFilename);
         return 1;
       }
+
+      fileRestPositions.resize(aseq.triMesh->numVertices() * 3);
+      for (int vi = 0; vi < aseq.triMesh->numVertices(); vi++)
+        fileRestPositions.segment<3>(vi * 3) = aseq.triMesh->pos(vi);
 
       for (auto &p : aseq.triMesh->positions()) {
         p *= embeddingScale;
@@ -135,8 +143,10 @@ try {
     }
     const int numFrames = aseq.sequenceRange[1] - aseq.sequenceRange[0];
 
-    // <name>-uAll.u next to the config caches the driving displacements
-    // (rows: driving DOFs, columns: frames, before displacement scaling).
+    // <name>-uAll.u next to the config caches the driving displacements as
+    // read from the sequence (rows: driving DOFs, columns: frames), before any
+    // of the scale factors: objmesh frame - rest in the driving mesh file's
+    // units, u/uall the file contents.
     // "save-cache": 1 enables both writing and reusing it; names containing
     // "temp" never use the cache. A cache older than the config, the driving
     // mesh or any sequence file that still exists is rebuilt, as is one that
@@ -201,11 +211,6 @@ try {
           SPDLOG_LOGGER_ERROR(Logging::lgr(), "sequence-type objmesh requires an .obj driving mesh ({}).", aseq.name);
           return 1;
         }
-        ES::VXd restPositions(n3);
-        for (int vi = 0; vi < aseq.triMesh->numVertices(); vi++) {
-          restPositions.segment<3>(vi * 3) = aseq.triMesh->pos(vi);
-        }
-
         // Every frame in the range must exist: a skipped frame would shift all
         // later samples in the fixed-rate Alembic time sampling.
         for (int i = aseq.sequenceRange[0]; i < aseq.sequenceRange[1]; i++) {
@@ -226,7 +231,8 @@ try {
             positions.segment<3>(vi * 3) = frameMesh.pos(vi);
           }
 
-          aseq.drivingDisplacements.col(i - aseq.sequenceRange[0]) = positions - restPositions;
+          // frames and rest pose in file units; scaled together below
+          aseq.drivingDisplacements.col(i - aseq.sequenceRange[0]) = positions - fileRestPositions;
           std::cout << i << ' ' << std::flush;
         }
         std::cout << std::endl;
@@ -272,7 +278,11 @@ try {
       }
     }
 
-    aseq.drivingDisplacements *= displacementScale;
+    // objmesh displacements are in the driving mesh file's units, so they are
+    // scaled with the driving rest pose; u/uall files are multiplied by the
+    // displacement factor only.
+    const double sequenceScale = aseq.sequenceType == "objmesh" ? embeddingScale : 1.0;
+    aseq.drivingDisplacements *= sequenceScale * displacementScale;
 
     if (aseq.displayMeshFilename.length()) {
       // if the source mesh is a tet mesh,

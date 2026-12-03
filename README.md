@@ -185,6 +185,8 @@ We provide three python scripts to test the installation.
 
     If the optional second argument is omitted, the tool writes `.abc` files into the folder containing `anim.json`, and each output filename uses the mesh `name` field from the config.
 
+    An optional per-mesh `"scale": "embedded,embedding,displacement"` (default `"1,1,1"`) scales the display mesh (`embedded`) and the driving mesh (`embedding`). `objmesh` frames are read in the driving mesh file's units and scaled with the driving mesh, then the motion is multiplied by `displacement`, so a frame equal to the rest pose stays at the scaled rest pose. `u`/`uall` displacement files are multiplied by `displacement` only; if a file is in the driving mesh file's units, set `displacement` equal to `embedding`.
+
 ## Tools
 
 ### Cubic Mesher

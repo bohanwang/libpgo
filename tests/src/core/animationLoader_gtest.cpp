@@ -8,6 +8,7 @@
 #include <fstream>
 #include <algorithm>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace
@@ -274,4 +275,187 @@ TEST(AnimationLoaderGTest, DisplacementFileSequencesLoadAndUnknownTypesFail)
   writeTextFile(configPath, triangleConfig(3, "", "objMesh"));
   pgo::AnimationIO::AnimationLoader unknown;
   EXPECT_NE(unknown.load(configPath.string().c_str()), 0);
+}
+
+namespace
+{
+// Every scaled vertex position the archive would contain for frame i:
+// display rest pose plus display displacement.
+ES::VXd displayedPositions(const pgo::AnimationIO::AnimationSequence &seq, int frame)
+{
+  return seq.displayMeshV + seq.displayDisplacements.col(frame);
+}
+
+std::string withSaveCache(std::string config)
+{
+  config.replace(config.find("\"save-cache\": 0"), 15, "\"save-cache\": 1");
+  return config;
+}
+}  // namespace
+
+TEST(AnimationLoaderGTest, ObjMeshFramesAreScaledLikeTheRestPose)
+{
+  ScopedTempDir tempDir;
+  const fs::path dir = tempDir.path() / "anim";
+  const fs::path configPath = dir / "anim.json";
+  // frame 0 equals the rest pose; frame 1 moves vertex 1 by 0.1 along x
+  writeTriangleSequence(dir, 2);
+  writeTextFile(configPath, triangleConfig(2, ", \"scale\": \"1,2,1\""));
+
+  pgo::AnimationIO::AnimationLoader loader;
+  ASSERT_EQ(loader.load(configPath.string().c_str()), 0);
+  const auto &seq = loader.sequences()[0];
+  ASSERT_EQ(seq.drivingDisplacements.rows(), 9);
+  ASSERT_EQ(seq.drivingDisplacements.cols(), 2);
+
+  // a frame identical to the rest pose has zero displacement (was frame - 2 rest)
+  EXPECT_EQ(seq.drivingDisplacements.col(0).norm(), 0.0);
+  // displacements are in the same (scaled) units as the scaled rest pose
+  EXPECT_NEAR(seq.drivingDisplacements(3, 1), 0.2, 1e-12);
+  EXPECT_NEAR(seq.drivingDisplacements.col(1).norm(), 0.2, 1e-12);
+
+  // so the written frames are the input frames, scaled
+  const ES::VXd frame1 = displayedPositions(seq, 1);
+  const double expected[9] = { 0, 0, 0, 2.2, 0, 0, 0, 2, 0 };
+  for (int i = 0; i < 9; i++)
+    EXPECT_NEAR(frame1[i], expected[i], 1e-12) << i;
+  EXPECT_EQ(loader.saveABC(dir.string().c_str()), 0);
+}
+
+TEST(AnimationLoaderGTest, DisplacementFilesAreScaledByTheDisplacementFactorOnly)
+{
+  ScopedTempDir tempDir;
+  const fs::path dir = tempDir.path() / "anim";
+  const fs::path configPath = dir / "anim.json";
+  writeTextFile(dir / "mesh.obj", kTriangle);
+  fs::create_directories(dir / "u");
+
+  ES::MXd uAll = ES::MXd::Zero(9, 2);
+  uAll(3, 1) = 0.1;
+  uAll(7, 1) = -0.05;
+  for (int i = 0; i < 2; ++i) {
+    ES::MXd frame = uAll.col(i);
+    ASSERT_EQ(ES::writeMatrix((dir / "u" / ("u000" + std::to_string(i) + ".u")).string().c_str(), frame), 0);
+  }
+  ASSERT_EQ(ES::writeMatrix((dir / "uall.u").string().c_str(), uAll), 0);
+
+  const std::vector<std::pair<std::string, std::string>> fileSequences{ { "u", "u/u{:04d}.u" }, { "uall", "uall.u" } };
+
+  // u/uall files are multiplied by the displacement scale (3) only; the
+  // embedding scale (2) does not touch them
+  for (const auto &[type, sequence] : fileSequences) {
+    SCOPED_TRACE(type);
+    writeTextFile(configPath, triangleConfig(2, ", \"scale\": \"1,2,3\"", type, sequence));
+    pgo::AnimationIO::AnimationLoader loader;
+    ASSERT_EQ(loader.load(configPath.string().c_str()), 0);
+    EXPECT_LT((loader.sequences()[0].drivingDisplacements - uAll * 3.0).norm(), 1e-12);
+  }
+
+  // files in the driving mesh file's units need displacement = embedding to
+  // give the same motion as an objmesh sequence with embedding scale 2
+  const ES::MXd expected = uAll * 2.0;
+  for (const auto &[type, sequence] : fileSequences) {
+    SCOPED_TRACE(type);
+    writeTextFile(configPath, triangleConfig(2, ", \"scale\": \"1,2,2\"", type, sequence));
+    pgo::AnimationIO::AnimationLoader loader;
+    ASSERT_EQ(loader.load(configPath.string().c_str()), 0);
+    EXPECT_LT((loader.sequences()[0].drivingDisplacements - expected).norm(), 1e-12);
+  }
+  writeTextFile(dir / "frames" / "frame0000.obj", kTriangle);
+  writeTextFile(dir / "frames" / "frame0001.obj", "v 0 0 0\nv 1.1 0 0\nv 0 0.95 0\nf 1 2 3\n");
+  writeTextFile(configPath, triangleConfig(2, ", \"scale\": \"1,2,1\""));
+  pgo::AnimationIO::AnimationLoader objLoader;
+  ASSERT_EQ(objLoader.load(configPath.string().c_str()), 0);
+  EXPECT_LT((objLoader.sequences()[0].drivingDisplacements - expected).norm(), 1e-12);
+}
+
+TEST(AnimationLoaderGTest, ScaledDisplayMeshFollowsTheScaledDrivingMesh)
+{
+  ScopedTempDir tempDir;
+  const fs::path dir = tempDir.path() / "anim";
+  const fs::path configPath = dir / "anim.json";
+  writeTriangleSequence(dir, 2);
+  // the display mesh is the driving triangle itself, scaled the same way
+  writeTextFile(dir / "skin.obj", kTriangle);
+  writeTextFile(configPath, triangleConfig(2, ", \"display-mesh\": \"skin.obj\", \"scale\": \"2,2,1\""));
+
+  pgo::AnimationIO::AnimationLoader loader;
+  ASSERT_EQ(loader.load(configPath.string().c_str()), 0);
+  const auto &seq = loader.sequences()[0];
+  ASSERT_EQ(seq.displayDisplacements.rows(), 9);
+  EXPECT_LT(seq.displayDisplacements.col(0).norm(), 1e-9);
+  const ES::VXd frame1 = displayedPositions(seq, 1);
+  const double expected[9] = { 0, 0, 0, 2.2, 0, 0, 0, 2, 0 };
+  for (int i = 0; i < 9; i++)
+    EXPECT_NEAR(frame1[i], expected[i], 1e-9) << i;
+}
+
+TEST(AnimationLoaderGTest, DisplacementCacheHoldsUnscaledSequenceDisplacements)
+{
+  ScopedTempDir tempDir;
+  const fs::path dir = tempDir.path() / "anim";
+  const fs::path configPath = dir / "anim.json";
+  const fs::path cachePath = dir / "tri-uAll.u";
+  writeTriangleSequence(dir, 3);
+  writeTextFile(configPath, withSaveCache(triangleConfig(3, ", \"scale\": \"1,2,3\"")));
+
+  pgo::AnimationIO::AnimationLoader first;
+  ASSERT_EQ(first.load(configPath.string().c_str()), 0);
+  const ES::MXd fromFrames = first.sequences()[0].drivingDisplacements;
+  EXPECT_NEAR(fromFrames(3, 2), 0.2 * 6.0, 1e-12);
+
+  // the cache stores the displacements as read from the sequence, before scaling
+  ASSERT_TRUE(fs::exists(cachePath));
+  ES::MXd cached;
+  ASSERT_EQ(ES::readMatrix(cachePath.string().c_str(), cached), 0);
+  ASSERT_EQ(cached.rows(), 9);
+  ASSERT_EQ(cached.cols(), 3);
+  EXPECT_NEAR(cached(3, 2), 0.2, 1e-12);
+  EXPECT_EQ(cached.col(0).norm(), 0.0);
+
+  // reloading from the cache gives the same scaled displacements
+  fs::remove_all(dir / "frames");
+  pgo::AnimationIO::AnimationLoader second;
+  ASSERT_EQ(second.load(configPath.string().c_str()), 0);
+  EXPECT_EQ((second.sequences()[0].drivingDisplacements - fromFrames).norm(), 0.0);
+
+  // and the cache does not depend on the scale: a different scale applied to
+  // a still-current cache rescales the same sequence data
+  writeTextFile(configPath, withSaveCache(triangleConfig(3, ", \"scale\": \"1,1,1\"")));
+  fs::last_write_time(configPath, fs::last_write_time(cachePath) - std::chrono::seconds(10));
+  pgo::AnimationIO::AnimationLoader unscaled;
+  ASSERT_EQ(unscaled.load(configPath.string().c_str()), 0);
+  EXPECT_LT((unscaled.sequences()[0].drivingDisplacements - cached).norm(), 1e-12);
+}
+
+TEST(AnimationLoaderGTest, DisplacementFileCacheIsScaledByTheDisplacementFactorOnly)
+{
+  ScopedTempDir tempDir;
+  const fs::path dir = tempDir.path() / "anim";
+  const fs::path configPath = dir / "anim.json";
+  const fs::path cachePath = dir / "tri-uAll.u";
+  writeTextFile(dir / "mesh.obj", kTriangle);
+  ES::MXd uAll = ES::MXd::Zero(9, 3);
+  uAll(3, 1) = 0.1;
+  uAll(3, 2) = 0.2;
+  uAll(7, 2) = -0.05;
+  ASSERT_EQ(ES::writeMatrix((dir / "uall.u").string().c_str(), uAll), 0);
+  writeTextFile(configPath, withSaveCache(triangleConfig(3, ", \"scale\": \"1,2,3\"", "uall", "uall.u")));
+
+  pgo::AnimationIO::AnimationLoader first;
+  ASSERT_EQ(first.load(configPath.string().c_str()), 0);
+  EXPECT_LT((first.sequences()[0].drivingDisplacements - uAll * 3.0).norm(), 1e-12);
+
+  // the cache holds the file contents, before the displacement scale
+  ES::MXd cached;
+  ASSERT_EQ(ES::readMatrix(cachePath.string().c_str(), cached), 0);
+  ASSERT_EQ(cached.rows(), 9);
+  ASSERT_EQ(cached.cols(), 3);
+  EXPECT_LT((cached - uAll).norm(), 1e-12);
+
+  // reusing it gives the same displacements as reading the file
+  fs::remove(dir / "uall.u");
+  pgo::AnimationIO::AnimationLoader second;
+  ASSERT_EQ(second.load(configPath.string().c_str()), 0);
+  EXPECT_LT((second.sequences()[0].drivingDisplacements - uAll * 3.0).norm(), 1e-12);
 }

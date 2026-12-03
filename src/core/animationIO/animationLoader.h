@@ -20,6 +20,19 @@ struct AnimationSequence
   std::string displayMeshFilename;
   std::string sequenceName;
   std::string sequenceType;
+  // "scale": "embedded,embedding,displacement" (default "1,1,1").
+  // - embedding scales the driving mesh (the .obj/.veg the sequence moves),
+  // - embedded scales the display mesh (display-mesh, embedded into the
+  //   scaled driving mesh),
+  // - displacement multiplies the motion.
+  // "objmesh" frames are positions in the driving mesh file's units; their
+  // displacements (frame - rest) are multiplied by embedding * displacement,
+  // so they are in the units of the scaled rest pose and a frame equal to the
+  // rest pose has zero displacement.
+  // "u"/"uall" files are displacements multiplied by displacement only; if a
+  // file is in the driving mesh file's units, set displacement = embedding.
+  // The opt-in cache <name>-uAll.u stores the displacements before any
+  // scaling.
   std::string scaleString;
   std::vector<int> sequenceRange;
 
