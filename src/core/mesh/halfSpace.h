@@ -80,7 +80,7 @@ inline bool HalfSpace::intersect(const BoundingBox &bb) const
 {
   const Vec3d *bound[2] = { &bb.bmin(), &bb.bmax() };
   for (int i = 0; i < 8; i++) {
-    Vec3d v((*bound[(i & 4) >> 2])[0], (*bound[(i & 2) >> 1])[1], (*bound[i & 1])[3]);
+    Vec3d v((*bound[(i & 4) >> 2])[0], (*bound[(i & 2) >> 1])[1], (*bound[i & 1])[2]);
     if (outside(v) <= 0)
       return true;  // if v is inside the half space
   }

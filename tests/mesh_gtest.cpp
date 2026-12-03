@@ -414,3 +414,39 @@ TEST(MeshGTest, ObjLoaderRejectsOutOfRangeFaceIndices)
   EXPECT_EQ(kept.mesh.numTriangles(), 2);
   EXPECT_EQ(kept.mesh.tri(1), Vec3i(0, 2, 3));
 }
+
+TEST(MeshGTest, HalfSpaceBoxTestUsesTheBoxDepth)
+{
+  using pgo::Mesh::HalfSpace;
+
+  // HalfSpace(n, d) holds the points with n.x + d <= 0; this box spans z in [5, 6]
+  const pgo::Mesh::BoundingBox box(Vec3d(0, 0, 5), Vec3d(1, 1, 6));
+  EXPECT_FALSE(HalfSpace(Vec3d(0, 0, 1), -2.0).intersect(box));  // z <= 2
+  EXPECT_TRUE(HalfSpace(Vec3d(0, 0, 1), -5.5).intersect(box));   // z <= 5.5
+  EXPECT_TRUE(HalfSpace(Vec3d(0, 0, -1), 5.5).intersect(box));   // z >= 5.5
+  EXPECT_FALSE(HalfSpace(Vec3d(0, 0, -1), 7.0).intersect(box));  // z >= 7
+  EXPECT_TRUE(HalfSpace(Vec3d(1, 1, 1), -7.5).intersect(box));   // x + y + z <= 7.5
+  EXPECT_FALSE(HalfSpace(Vec3d(1, 1, 1), -4.5).intersect(box));  // x + y + z <= 4.5
+
+  // a range query prunes the tree with that box test
+  std::vector<Vec3d> vertices;
+  for (int i = 0; i <= 10; i++)
+    for (int j = 0; j <= 10; j++)
+      for (int k = 0; k <= 10; k++)
+        vertices.emplace_back(0.1 * i, 0.1 * j, 5.0 + 0.1 * k);
+  pgo::Mesh::VertexBVTree tree;
+  tree.buildOctree(vertices);
+
+  const HalfSpace upper(Vec3d(0, 0, -1), 5.55);  // z >= 5.55
+  std::vector<int> found;
+  tree.rangeQuery(vertices, upper, found);
+  std::sort(found.begin(), found.end());
+  found.erase(std::unique(found.begin(), found.end()), found.end());
+
+  std::vector<int> expected;
+  for (int i = 0; i < static_cast<int>(vertices.size()); i++)
+    if (vertices[i][2] >= 5.55)
+      expected.push_back(i);
+  ASSERT_EQ(expected.size(), 11u * 11u * 5u);
+  EXPECT_EQ(found, expected);
+}
