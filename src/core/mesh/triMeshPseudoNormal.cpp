@@ -39,6 +39,7 @@
 
 #include <tbb/parallel_for.h>
 
+#include <atomic>
 #include <limits>
 
 namespace pgo
@@ -69,7 +70,7 @@ void TriMeshPseudoNormal::updateVertexPositions(TriMeshRef triMesh, const TriMes
 
 int TriMeshPseudoNormal::buildPseudoNormals(TriMeshRef triMesh, const TriMeshNeighbor *externalNbr, const Vec3d *extTriNormals)
 {
-  int ret = 0;
+  std::atomic<int> ret = 0;  // also set from inside the parallel loops
   vtxNormals.resize(triMesh.numVertices());
   edgeNormals.resize(triMesh.numVertices());
   triNormals.resize(triMesh.numTriangles());
@@ -140,7 +141,7 @@ int TriMeshPseudoNormal::buildPseudoNormals(TriMeshRef triMesh, const TriMeshNei
 
 int TriMeshPseudoNormal::buildPseudoNormals(TriMeshRef triMesh, const Vec3d *extTriNormals)
 {
-  int ret = 0;
+  std::atomic<int> ret = 0;  // also set from inside the parallel loops
   vtxNormals.assign(triMesh.numVertices(), asVec3d(0.0));
   edgeNormals.clear();
   edgeNormals.resize(triMesh.numVertices());
