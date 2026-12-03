@@ -236,7 +236,8 @@ public:
   //   closest to the target location (numElementVertices entries per target location, one for each element vertex)
   //   note: if target location is inside a voxel, that voxel will be chosen as closest
   // weights: a list of numElementVertices_ weights, as per the numElementVertices_ vertices of each element (weights sum to 1)
-  // If zeroThreshold >= 0, then the points that are further than zeroThreshold away from any volumetric mesh vertex, are assigned weights of 0.
+  // If zeroThreshold > 0, then the points that are further than zeroThreshold away from every vertex of their closest element are assigned weights of 0;
+  //   their "vertices" entries still hold that element's vertex indices, so "interpolate" yields zero for them.
   // If elements is not nullptr, the closest elements for each target location will be returned in the integer list "*elements" (allocated inside the function)
   // If elements is not nullptr, the function will allocate an integer array *elements, and return the closest element to each target location in it.
   // Returns the number of target points that do not lie inside any element.

@@ -1894,6 +1894,7 @@ int VolumetricMesh::generateInterpolationWeights(int numTargetLocations,
     int element = elements[i];
     if (element < 0) {
       printf("Error: invalid element index %d.\n", element);
+      free(barycentricWeights);
       return 1;
     }
 
@@ -1902,8 +1903,6 @@ int VolumetricMesh::generateInterpolationWeights(int numTargetLocations,
     if (zeroThreshold > 0) {
       // check whether vertex is close enough to the mesh
       double minDistance = DBL_MAX;
-      int numElementVertices = getNumElementVertices();
-      int assignedZero = 0;
       for (int ii = 0; ii < numElementVertices; ii++) {
         const Vec3d &vpos = getVertex(element, ii);
         if ((vpos - pos).norm() < minDistance) {
@@ -1911,12 +1910,11 @@ int VolumetricMesh::generateInterpolationWeights(int numTargetLocations,
         }
       }
 
+      // too far away: keep the element's vertices (valid indices) but give
+      // them zero weights, so that interpolation leaves this location fixed
       if (minDistance > zeroThreshold) {
-        // assign zero weights
         for (int ii = 0; ii < numElementVertices; ii++)
           barycentricWeights[ii] = 0.0;
-        assignedZero++;
-        continue;
       }
     }
 
@@ -1964,9 +1962,7 @@ int VolumetricMesh::generateInterpolationWeights(int numTargetLocations, const d
   int useClosestElementIfOutside = 1;
   int numExternalVertices = generateContainingElements(numTargetLocations, targetLocations, &elements, useClosestElementIfOutside);
 
-  // allocate interpolation arrays
-  *vertices_ = (int *)malloc(sizeof(int) * numElementVertices * numTargetLocations);
-  *weights = (double *)malloc(sizeof(double) * numElementVertices * numTargetLocations);
+  // the overload below allocates the interpolation arrays
   int code = generateInterpolationWeights(numTargetLocations, targetLocations, elements, vertices_, weights, zeroThreshold, verbose);
 
   if (containingElements == nullptr)

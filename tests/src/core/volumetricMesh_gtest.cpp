@@ -5,13 +5,23 @@
 #include "volumetricMeshMooneyRivlinMaterial.h"
 
 #include <chrono>
+#include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <vector>
 
 #if defined(__linux__)
 #  include <dirent.h>
+#endif
+
+#if defined(__GLIBC__)
+#  include <malloc.h>
+#  if __GLIBC_PREREQ(2, 33)
+#    define LIBPGO_TEST_HAS_MALLINFO2 1
+#  endif
 #endif
 
 using namespace pgo;
@@ -152,5 +162,72 @@ TEST(VolumetricMeshGTest, FailedBinaryLoadsCloseTheirFile)
   for (int i = 0; i < 5; i++)
     EXPECT_ANY_THROW(TetMesh(path.string().c_str(), VolumetricMesh::BINARY, 0));
   EXPECT_EQ(countOpenFileDescriptors(), before);
+}
+#endif
+
+TEST(VolumetricMeshGTest, InterpolationWeightsAreDefinedForLocationsBeyondTheZeroThreshold)
+{
+  TetMesh mesh(Vec3d(0, 0, 0), Vec3d(1, 0, 0), Vec3d(0, 1, 0), Vec3d(0, 0, 1));
+  const double targets[6] = { 0.1, 0.2, 0.3, 100.0, 100.0, 100.0 };
+
+  int *vertices = nullptr;
+  double *weights = nullptr;
+  const int numExternal = mesh.generateInterpolationWeights(2, targets, &vertices, &weights, 1.0);
+  ASSERT_NE(vertices, nullptr);
+  ASSERT_NE(weights, nullptr);
+  EXPECT_EQ(numExternal, 1);
+
+  // the inside location keeps its barycentric weights
+  EXPECT_NEAR(weights[0], 0.4, 1e-12);
+  EXPECT_NEAR(weights[1], 0.1, 1e-12);
+  EXPECT_NEAR(weights[2], 0.2, 1e-12);
+  EXPECT_NEAR(weights[3], 0.3, 1e-12);
+
+  // the far location gets the closest element's vertices with zero weights
+  for (int j = 0; j < 4; j++) {
+    EXPECT_GE(vertices[4 + j], 0);
+    EXPECT_LT(vertices[4 + j], mesh.getNumVertices());
+    EXPECT_EQ(weights[4 + j], 0.0);
+  }
+
+  // so interpolation leaves it in place
+  const double u[12] = { 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4 };
+  double uTarget[6] = { -1, -1, -1, -1, -1, -1 };
+  VolumetricMesh::interpolate(u, uTarget, 2, 4, vertices, weights);
+  EXPECT_NEAR(uTarget[0], 0.4 * 1 + 0.1 * 2 + 0.2 * 3 + 0.3 * 4, 1e-12);
+  EXPECT_EQ(uTarget[3], 0.0);
+  EXPECT_EQ(uTarget[4], 0.0);
+  EXPECT_EQ(uTarget[5], 0.0);
+
+  free(vertices);
+  free(weights);
+}
+
+#if defined(LIBPGO_TEST_HAS_MALLINFO2)
+TEST(VolumetricMeshGTest, GeneratingInterpolationWeightsDoesNotLeak)
+{
+  TetMesh mesh(Vec3d(0, 0, 0), Vec3d(1, 0, 0), Vec3d(0, 1, 0), Vec3d(0, 0, 1));
+  const int numTargets = 1000;
+  std::vector<double> targets(numTargets * 3, 0.1);
+
+  auto heapInUse = []() {
+    struct mallinfo2 info = mallinfo2();
+    return (long long)info.uordblks + (long long)info.hblkhd;
+  };
+
+  auto generateAndFree = [&]() {
+    int *vertices = nullptr;
+    double *weights = nullptr;
+    mesh.generateInterpolationWeights(numTargets, targets.data(), &vertices, &weights);
+    free(vertices);
+    free(weights);
+  };
+
+  generateAndFree();
+  const long long before = heapInUse();
+  for (int i = 0; i < 100; i++)
+    generateAndFree();
+  // each call used to leak a second pair of arrays (48 KB here)
+  EXPECT_LT(heapInUse() - before, 1000000ll);
 }
 #endif
