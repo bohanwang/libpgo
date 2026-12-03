@@ -12,3 +12,8 @@ add_executable(multiVertexSliding_gtest multiVertexSliding_gtest.cpp)
 target_link_libraries(multiVertexSliding_gtest PRIVATE GTest::gtest_main constraintPotentialEnergies)
 set_property(TARGET multiVertexSliding_gtest PROPERTY FOLDER "tests/gtest")
 gtest_discover_tests(multiVertexSliding_gtest)
+
+add_executable(multiVertexConstrainedRigidMotion_gtest multiVertexConstrainedRigidMotion_gtest.cpp)
+target_link_libraries(multiVertexConstrainedRigidMotion_gtest PRIVATE GTest::gtest_main constraintPotentialEnergies)
+set_property(TARGET multiVertexConstrainedRigidMotion_gtest PROPERTY FOLDER "tests/gtest")
+gtest_discover_tests(multiVertexConstrainedRigidMotion_gtest)

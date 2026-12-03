@@ -248,6 +248,8 @@ void MultipleVertexConstrainedRigidMotion::gradient(ES::ConstRefVecXd u, ES::Ref
     grad.segment<3>(restPositions.size()) = -diff;
 
     grad.head(restPositions.size() + 3) *= coeff[1];
+    // Rbar, set below if the rotation term is on
+    grad.tail<9>().setZero();
   }
   else {
     ES::V3d diff = center - targetCenter;
