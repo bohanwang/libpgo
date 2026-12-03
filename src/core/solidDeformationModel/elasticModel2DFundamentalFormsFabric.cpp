@@ -241,7 +241,8 @@ void ElasticModel2DFundamentalFormsFabric::compute_dpsi_da(const double *param, 
   ES::M2d dI1_da = symmetrize(abarInv);
   ES::M2d dI4_da = symmetrize(abarInv * (e1 * e1.transpose()));
   ES::M2d dI6_da = symmetrize(abarInv * (e2 * e2.transpose()));
-  ES::M2d dI8_da = symmetrize(abarInv * (e2 * e1.transpose()));
+  // I8 = e1^T abar^-1 a e2, so dI8/da = abar^-1 e1 e2^T (abar^-1 is symmetric)
+  ES::M2d dI8_da = symmetrize(abarInv * (e1 * e2.transpose()));
 
   // --- Membrane energy pieces (C1 fibers + shear saturation) ---
   // Isotropic matrix (tiny)
@@ -303,15 +304,15 @@ void ElasticModel2DFundamentalFormsFabric::compute_dpsi_db(const double *param, 
   ES::M2d abarInv = abar.inverse();
   ES::M2d b_eff = abarInv * (b - bbar);
 
-  // -------- Bending (correct Mandel scaling) --------
-  // ψ_b = 0.5*(k11 b11^2 + k22 b22^2 + 2 k12 b12^2)
-  // δψ_b = k11 b11 δb11 + k22 b22 δb22 + 2 k12 b12 δb12
-  ES::M2d grad_b_mat = ES::M2d::Zero();
-  grad_b_mat(0, 0) = kappa11 * b_eff(0, 0);
-  grad_b_mat(1, 1) = kappa22 * b_eff(1, 1);
-  grad_b_mat(0, 1) = grad_b_mat(1, 0) = kappa12 * b_eff(0, 1);  // NOTE: not 2*kappa12
+  // -------- Bending --------
+  // ψ_b = 0.5*(k11 be00^2 + k22 be11^2 + 2 k12 be01^2) with be = abar^-1 (b - bbar),
+  // so dψ_b/db = abar^-T dψ_b/dbe (abar^-1 is symmetric), symmetrized like da.
+  ES::M2d dpsi_dbe = ES::M2d::Zero();
+  dpsi_dbe(0, 0) = kappa11 * b_eff(0, 0);
+  dpsi_dbe(1, 1) = kappa22 * b_eff(1, 1);
+  dpsi_dbe(0, 1) = 2.0 * kappa12 * b_eff(0, 1);
 
-  grad_b_mat *= h * h * h / 12;
+  ES::M2d grad_b_mat = symmetrize(abarInv * dpsi_dbe) * (h * h * h / 12);
   (ES::Mp<ES::M2d>(db_)) = grad_b_mat;
 }
 
@@ -359,7 +360,8 @@ void ElasticModel2DFundamentalFormsFabric::compute_d2psi_da2(const double *param
   ES::M2d dI1_da = symmetrize(abarInv);
   ES::M2d dI4_da = symmetrize(abarInv * (e1 * e1.transpose()));
   ES::M2d dI6_da = symmetrize(abarInv * (e2 * e2.transpose()));
-  ES::M2d dI8_da = symmetrize(abarInv * (e2 * e1.transpose()));
+  // I8 = e1^T abar^-1 a e2, so dI8/da = abar^-1 e1 e2^T (abar^-1 is symmetric)
+  ES::M2d dI8_da = symmetrize(abarInv * (e1 * e2.transpose()));
 
   ES::V3d dI1_m = symToMandel(dI1_da);
   ES::V3d dI4_m = symToMandel(dI4_da);
@@ -404,7 +406,7 @@ void ElasticModel2DFundamentalFormsFabric::compute_d2psi_da2(const double *param
   (ES::Mp<ES::M4d>(da2_)) = Haa4;
 }
 
-void ElasticModel2DFundamentalFormsFabric::compute_d2psi_db2(const double *param, const double b_[4], const double abar_[4], const double bbar_[4], double db2_[16]) const
+void ElasticModel2DFundamentalFormsFabric::compute_d2psi_db2(const double *param, const double[4] /* b */, const double abar_[4], const double[4] /* bbar */, double db2_[16]) const
 {
   // Unpack parameters
   // Tiny isotropic matrix term (optional)
@@ -432,17 +434,19 @@ void ElasticModel2DFundamentalFormsFabric::compute_d2psi_db2(const double *param
   double h = param[11];  // shell thickness
 
   ES::M2d abar = ES::Mp<const ES::M2d>(abar_);
-  ES::M2d bbar = ES::Mp<const ES::M2d>(bbar_);
-  ES::M2d b = ES::Mp<const ES::M2d>(b_);
-
   ES::M2d abarInv = abar.inverse();
-  ES::M2d b_eff = abarInv * (b - bbar);  ///???
 
-  // In Mandel, the Hbb diag must be [k11, k22, k12] to match energy correctly.
-  ES::M3d Hbb = ES::M3d::Zero();
-  Hbb(0, 0) = kappa11;
-  Hbb(1, 1) = kappa22;
-  Hbb(2, 2) = kappa12;  // NOTE: not 2*kappa12
+  // ψ_b is quadratic in be = abar^-1 (b - bbar), which is linear in b with
+  // dbe_pq/db = (row p of abar^-1)^T e_q^T. In Mandel form (symmetric db):
+  auto dbe_db = [&abarInv](int p, int q) {
+    ES::M2d D = ES::M2d::Zero();
+    D.col(q) = abarInv.row(p).transpose();
+    return symToMandel(symmetrize(D));
+  };
+  const ES::V3d dbe00 = dbe_db(0, 0), dbe11 = dbe_db(1, 1), dbe01 = dbe_db(0, 1);
+
+  ES::M3d Hbb = kappa11 * (dbe00 * dbe00.transpose()) + kappa22 * (dbe11 * dbe11.transpose()) +
+    2.0 * kappa12 * (dbe01 * dbe01.transpose());
 
   ES::M4d Hbb4;
   Hbb4 = pack_Mandel3To4(Hbb);
