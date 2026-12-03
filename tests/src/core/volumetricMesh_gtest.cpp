@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <memory>
 #include <new>
 #include <optional>
@@ -598,5 +599,71 @@ TEST(VolumetricMeshGTest, CubicSubmeshKeepsTheParallelepipedModeOfItsSource)
         EXPECT_NEAR(weights[j], expected[j], 1e-12) << j;
       submesh->~CubicMeshProbe();
     }
+  }
+}
+
+TEST(VolumetricMeshGTest, InterpolatedGradientsAreRowMajorForTetAndCubicMeshes)
+{
+  // two vector fields, u0 = A x and u1 = B x + c, sampled at the mesh vertices;
+  // per volumetricMesh.h, column f of grad holds du_f/dx row-major:
+  // grad[9 f + 3 i + j] = d(u_f)_i / dx_j
+  Mat3d A, B;
+  A << 1, 2, 3, 4, 5, 6, 7, 8, 10;
+  B << -2, 0.5, 0, 1, 3, -1, 0.25, -4, 2;
+  const Vec3d c(0.1, -0.2, 0.3);
+
+  int voxels[3] = { 0, 0, 0 };
+  std::unique_ptr<CubicMesh> cubicMesh(CubicMesh::createFromUniformGrid(1, 1, voxels));
+  TetMesh tetMesh(Vec3d(0, 0, 0), Vec3d(1, 0.2, 0), Vec3d(0.1, 1, 0.3), Vec3d(0.2, 0.1, 1));
+
+  for (const VolumetricMesh *mesh : std::initializer_list<const VolumetricMesh *>{ &tetMesh, cubicMesh.get() }) {
+    SCOPED_TRACE(mesh == &tetMesh ? "tet" : "cubic");
+    const int n = mesh->getNumVertices();
+    std::vector<double> U(3 * n * 2);  // 3n x 2, column-major
+    for (int v = 0; v < n; v++) {
+      const Vec3d x = mesh->getVertex(v);
+      (Eigen::Map<Vec3d>(&U[3 * v])) = A * x;
+      (Eigen::Map<Vec3d>(&U[3 * n + 3 * v])) = B * x + c;
+    }
+
+    const Vec3d pos = mesh->getElementCenter(0);
+    double grad[18];
+    EXPECT_EQ(mesh->interpolateGradient(U.data(), 2, pos, grad), 0);
+    for (int i = 0; i < 3; i++)
+      for (int j = 0; j < 3; j++) {
+        EXPECT_NEAR(grad[3 * i + j], A(i, j), 1e-10) << i << "," << j;
+        EXPECT_NEAR(grad[9 + 3 * i + j], B(i, j), 1e-10) << i << "," << j;
+      }
+
+    // the same against central differences of the interpolated field
+    // (taken in the element that contains pos)
+    auto interpolate = [&](const Vec3d &p) {
+      std::vector<double> w(mesh->getNumElementVertices());
+      mesh->computeBarycentricWeights(0, p, w.data());
+      Vec3d u = Vec3d::Zero();
+      for (int k = 0; k < mesh->getNumElementVertices(); k++)
+        u += w[k] * Eigen::Map<const Vec3d>(&U[3 * mesh->getVertexIndex(0, k)]);
+      return u;
+    };
+    const double h = 1e-5;
+    for (int j = 0; j < 3; j++) {
+      const Vec3d dx = h * Vec3d::Unit(j);
+      const Vec3d du = (interpolate(pos + dx) - interpolate(pos - dx)) / (2 * h);
+      for (int i = 0; i < 3; i++)
+        EXPECT_NEAR(grad[3 * i + j], du[i], 1e-6) << i << "," << j;
+    }
+  }
+
+  // TetMesh::computeGradient is documented as column-major and stays so
+  {
+    const int n = tetMesh.getNumVertices();
+    std::vector<double> U(3 * n);
+    for (int v = 0; v < n; v++)
+      (Eigen::Map<Vec3d>(&U[3 * v])) = A * tetMesh.getVertex(v);
+    double grad[9];
+    tetMesh.computeGradient(0, U.data(), 1, grad);
+    for (int i = 0; i < 3; i++)
+      for (int j = 0; j < 3; j++)
+        EXPECT_NEAR(grad[i + 3 * j], A(i, j), 1e-10) << i << "," << j;
   }
 }

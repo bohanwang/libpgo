@@ -142,8 +142,9 @@ public:
     const Vec3d &pos, double weights[4]);
   virtual void computeBarycentricWeights(int el, const Vec3d &pos, double *weights) const override;
 
-  // note here the gradient is col-major
+  // note here the gradient is col-major: grad[9 * field + i + 3 * j] = d u_i / d x_j
   void computeGradient(int element, const double *U, int numFields, double *grad) const;                         // for tet meshes, gradient is constant inside each tet, hence no need to specify position
+  // row-major, like the base class: grad[9 * field + 3 * i + j] = d u_i / d x_j
   virtual void interpolateGradient(int element, const double *U, int numFields, Vec3d pos, double *grad) const override;  // conforms to the virtual function in the base class, "pos" does not affect the computation
 
   // === misc ===

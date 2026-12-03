@@ -340,7 +340,11 @@ double TetMesh::getTetDeterminant(const Vec3d &a, const Vec3d &b, const Vec3d &c
 
 void TetMesh::interpolateGradient(int element, const double *U, int numFields, Vec3d pos, double *grad) const
 {
+  // computeGradient stores each 3x3 gradient column-major; the base class
+  // (and CubicMesh) store it row-major
   computeGradient(element, U, numFields, grad);
+  for (int field = 0; field < numFields; field++)
+    (EigenSupport::Mp<Mat3d>(&grad[9 * field])).transposeInPlace();
 }
 
 void TetMesh::computeGradient(int element, const double *U, int numFields, double *grad) const
