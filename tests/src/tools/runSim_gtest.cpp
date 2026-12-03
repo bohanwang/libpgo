@@ -124,6 +124,13 @@ void writeTextFile(const fs::path &path, const std::string &contents)
   out << contents;
 }
 
+std::string readTextFile(const fs::path &path)
+{
+  std::ifstream in(path);
+  EXPECT_TRUE(in.is_open()) << path;
+  return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
 fs::path tetExampleDir()
 {
   return fs::path(kTetBoxVegPath).parent_path();
@@ -607,7 +614,7 @@ TEST(RunShellSimCliLoggingGTest, LogFlagWritesCliOutputNextToConfig)
   std::ifstream in(logPath);
   ASSERT_TRUE(in.is_open());
   const std::string contents((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-  EXPECT_NE(contents.find("No restart state found"), std::string::npos);
+  EXPECT_NE(contents.find("restart-from-u=false"), std::string::npos);
 }
 
 TEST(RunSimCliLoggingGTest, ResolveConfiguredLogLevelDefaultsToInfo)
@@ -860,9 +867,11 @@ TEST(RunShellSimCliGTest, InvalidRestartStateAndConfigEntriesAreRejected)
   const fs::path fixedVerticesPath = shellExampleDir() / "shell-fixed.txt";
   const std::string command = shellExecutable(binary) + " " + quotePath(configPath);
 
-  // runShellSim resumes from the latest deformNNNN.u; one with the wrong shape
-  // is an error instead of a state to continue from.
-  writeTextFile(configPath, makeShellSimConfig(surfaceMeshPath, fixedVerticesPath, outputDir, 1, 1));
+  // With restart-from-u, runShellSim resumes from the latest deformNNNN.u; one
+  // with the wrong shape is an error instead of a state to continue from.
+  nlohmann::json restartConfig = nlohmann::json::parse(makeShellSimConfig(surfaceMeshPath, fixedVerticesPath, outputDir, 1, 1));
+  restartConfig["restart-from-u"] = true;
+  writeTextFile(configPath, restartConfig.dump(2));
   fs::create_directories(outputDir);
   ASSERT_EQ(ES::writeMatrix((outputDir / "deform0000.u").string().c_str(), ES::MXd::Zero(2, 2).eval()), 0);
   EXPECT_EQ(exitCodeOf(runCommand(command)), 1);
@@ -874,6 +883,55 @@ TEST(RunShellSimCliGTest, InvalidRestartStateAndConfigEntriesAreRejected)
   EXPECT_EQ(exitCodeOf(runCommand(command)), 1);
 
   config = nlohmann::json::parse(makeShellSimConfig(surfaceMeshPath, fixedVerticesPath, outputDir, 1, 0));
+  writeTextFile(configPath, config.dump(2));
+  EXPECT_EQ(exitCodeOf(runCommand(command)), 1);
+}
+
+// Like runSim, runShellSim resumes from saved frames only with
+// restart-from-u=true; by default a rerun recomputes every frame.
+TEST(RunShellSimCliGTest, FollowsRestartFromU)
+{
+  const fs::path binary = runShellSimBinaryPath();
+  ASSERT_FALSE(binary.empty());
+  ASSERT_TRUE(fs::exists(binary));
+
+  ScopedTempDir tempDir;
+  const fs::path configPath = tempDir.path() / "shell-restart.json";
+  const fs::path logPath = tempDir.path() / "shell-restart.log";
+  const fs::path outputDir = tempDir.path() / "shell-output";
+  const fs::path surfaceMeshPath = shellExampleDir() / "shell.obj";
+  const fs::path fixedVerticesPath = shellExampleDir() / "shell-fixed.txt";
+  const std::string command = shellExecutable(binary) + " --log " + quotePath(configPath);
+
+  nlohmann::json config = nlohmann::json::parse(makeShellSimConfig(surfaceMeshPath, fixedVerticesPath, outputDir, 2, 1));
+  writeTextFile(configPath, config.dump(2));
+  ASSERT_EQ(exitCodeOf(runCommand(command)), 0);
+  const ES::MXd fresh = readState(outputDir / "deform0001.u");
+  ASSERT_GT(fresh.rows(), 0);
+
+  // Mark the saved frame 1 with a small rigid shift.
+  ES::MXd marked = fresh;
+  for (Eigen::Index row = 0; row < marked.rows(); row += 3)
+    marked(row, 0) += 1e-3;
+  ASSERT_EQ(ES::writeMatrix((outputDir / "deform0001.u").string().c_str(), marked), 0);
+
+  // A rerun of the same config recomputes frame 1 instead of skipping it.
+  ASSERT_EQ(exitCodeOf(runCommand(command)), 0);
+  EXPECT_LT((readState(outputDir / "deform0001.u") - fresh).cwiseAbs().maxCoeff(), 1e-9);
+  EXPECT_EQ(readTextFile(logPath).find("Restarting from frame"), std::string::npos);
+
+  ASSERT_EQ(ES::writeMatrix((outputDir / "deform0001.u").string().c_str(), marked), 0);
+  config["num-timestep"] = 3;
+  config["restart-from-u"] = true;
+  writeTextFile(configPath, config.dump(2));
+  ASSERT_EQ(exitCodeOf(runCommand(command)), 0);
+  EXPECT_NE(readTextFile(logPath).find("Restarting from frame 1"), std::string::npos);
+  EXPECT_EQ(readState(outputDir / "deform0001.u"), marked);
+  expectFiniteState(outputDir / "deform0002.u", fresh.rows());
+
+  // restart-from-u only applies to dynamic runs.
+  config["sim-type"] = "static";
+  config["output"] = (tempDir.path() / "static" / "result.obj").generic_string();
   writeTextFile(configPath, config.dump(2));
   EXPECT_EQ(exitCodeOf(runCommand(command)), 1);
 }

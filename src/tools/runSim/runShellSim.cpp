@@ -136,6 +136,9 @@ try {
 
   // sim type
   std::string simType = jconfig.getString("sim-type");
+  const bool restartFromU = jconfig.exist("restart-from-u") ? jconfig.getValue<bool>("restart-from-u", 1) : false;
+  if (restartFromU && simType != "dynamic")
+    throw std::invalid_argument("`restart-from-u=true` is only supported for dynamic simulations.");
 
   // output
   std::string outputFolder = jconfig.getResolvedPath("output", 1);
@@ -330,8 +333,10 @@ try {
       std::filesystem::create_directories(outputFolder);
     }
 
+    // restart-from-u=true resumes from the latest deformNNNN.u in the output
+    // folder; otherwise the run starts at frame 0 and overwrites saved frames.
     int frameStart = -1;
-    for (int framei = numSimSteps - 1; framei >= 0; framei--) {
+    for (int framei = numSimSteps - 1; restartFromU && framei >= 0; framei--) {
       const std::string deformFilename = fmt::format("{}/deform{:04d}.u", outputFolder, framei);
       if (!std::filesystem::exists(deformFilename)) {
         continue;
@@ -351,7 +356,10 @@ try {
       break;
     }
 
-    if (frameStart < 0) {
+    if (!restartFromU) {
+      std::cout << "restart-from-u=false; existing output files will be overwritten as frames are written." << std::endl;
+    }
+    else if (frameStart < 0) {
       std::cout << "No restart state found in " << outputFolder << ". Starting from frame 0." << std::endl;
     }
 
