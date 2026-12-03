@@ -583,3 +583,29 @@ TEST(MeshGTest, BinaryObjSaveReportsWriteErrors)
   }
   std::filesystem::remove_all(dir);
 }
+
+TEST(MeshGTest, BoxInertiaTensorMatchesTheClosedForm)
+{
+  using pgo::Mesh::getBoxInertiaTensorAroundCOM;
+  using pgo::Mesh::shiftInertiaTensorAroundMassCenterToReferencePoint;
+
+  // solid box of sides (w, h, d) and mass m: m/12 diag(h^2 + d^2, w^2 + d^2, w^2 + h^2)
+  const Vec3d side(1.0, 2.0, 3.0);
+  const double mass = side.prod();
+  const pgo::Mat3d I = getBoxInertiaTensorAroundCOM(side, mass);
+  pgo::Mat3d expected = pgo::Mat3d::Zero();
+  expected.diagonal() = Vec3d(6.5, 5.0, 2.5);
+  EXPECT_LT((I - expected).norm(), 1e-12) << I;
+
+  // the box is also the union of its two halves along each axis
+  for (int axis = 0; axis < 3; axis++) {
+    Vec3d halfSide = side, offset = Vec3d::Zero();
+    halfSide[axis] *= 0.5;
+    offset[axis] = 0.5 * halfSide[axis];
+    const pgo::Mat3d halfI = getBoxInertiaTensorAroundCOM(halfSide, 0.5 * mass);
+    const pgo::Mat3d sum = shiftInertiaTensorAroundMassCenterToReferencePoint(halfI, 0.5 * mass, offset) +
+      shiftInertiaTensorAroundMassCenterToReferencePoint(halfI, 0.5 * mass, -offset);
+    EXPECT_LT((sum - I).norm(), 1e-12) << "split along axis " << axis << "\n"
+                                       << sum;
+  }
+}

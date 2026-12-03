@@ -586,9 +586,9 @@ Mat3d getBoxInertiaTensorAroundCOM(const Vec3d &side, double volume)
   // m/12 [           w^2 + d^2           ]
   //      [                     w^2 + h^2 ]
   double mover12 = volume / 12.0;
-  return asMat3d(mover12 * side[1] * side[1] + side[2] * side[2], 0.0, 0.0,
-    0.0, mover12 * side[0] * side[0] + side[2] * side[2], 0.0,
-    0.0, 0.0, mover12 * side[0] * side[0] + side[1] * side[1]);
+  return asMat3d(mover12 * (side[1] * side[1] + side[2] * side[2]), 0.0, 0.0,
+    0.0, mover12 * (side[0] * side[0] + side[2] * side[2]), 0.0,
+    0.0, 0.0, mover12 * (side[0] * side[0] + side[1] * side[1]));
 }
 
 void getBoundingBoxFromSelectedVertices(int numVtx, const int *vtxIndices, const Vec3d *vertices, Vec3d &bmin, Vec3d &bmax)
