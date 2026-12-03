@@ -12,6 +12,11 @@ if (TARGET animationIO)
   target_link_libraries(animationLoader_gtest PRIVATE GTest::gtest_main animationIO)
   set_property(TARGET animationLoader_gtest PROPERTY FOLDER "tests/gtest")
   gtest_discover_tests(animationLoader_gtest)
+
+  add_executable(abcWriter_gtest abcWriter_gtest.cpp)
+  target_link_libraries(abcWriter_gtest PRIVATE GTest::gtest_main animationIO)
+  set_property(TARGET abcWriter_gtest PROPERTY FOLDER "tests/gtest")
+  gtest_discover_tests(abcWriter_gtest)
 endif()
 
 add_executable(newtonSolver_gtest newtonSolver_gtest.cpp)

@@ -24,12 +24,24 @@ void pgo::AnimationIO::dumpABC(const char *filename, const char *name,
   Alembic::Util::uint32_t tsidx = archive.addTimeSampling(ts);
   Alembic::AbcGeom::OXform xfobj(archive.getTop(), name, tsidx);
 
-  std::vector<int> faceCount(triangles.size(), 3);
-
+  // Alembic polygons are clockwise; ours (OBJ) are counter-clockwise. Like
+  // Alembic's reference Maya exporter, write each face's corners in reverse
+  // order, and reorder the per-corner (face-varying) data the same way.
+  std::vector<int> faceCount;
+  faceCount.reserve(triangles.size());
   std::vector<int> indices;
-  for (const auto &tri : triangles) {
-    for (int i = 0; i < (int)tri.size(); i++)
-      indices.push_back(tri[i]);
+  std::vector<float> uvReversed;
+  size_t corner = 0;
+  for (const auto &face : triangles) {
+    faceCount.push_back((int)face.size());
+    for (size_t i = face.size(); i-- > 0;) {
+      indices.push_back(face[i]);
+      if (uv) {
+        uvReversed.push_back((*uv)[(corner + i) * 2]);
+        uvReversed.push_back((*uv)[(corner + i) * 2 + 1]);
+      }
+    }
+    corner += face.size();
   }
 
   char shapeName[512];
@@ -41,7 +53,7 @@ void pgo::AnimationIO::dumpABC(const char *filename, const char *name,
     Int32ArraySample(faceCount.data(), faceCount.size()));
 
   if (uv) {
-    OV2fGeomParam::Sample uvsamp(V2fArraySample((const V2f *)uv->data(), uv->size() / 2), kFacevaryingScope);
+    OV2fGeomParam::Sample uvsamp(V2fArraySample((const V2f *)uvReversed.data(), uvReversed.size() / 2), kFacevaryingScope);
     mesh_samp.setUVs(uvsamp);
   }
 
