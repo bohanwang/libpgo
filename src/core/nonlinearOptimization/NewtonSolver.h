@@ -45,6 +45,16 @@ public:
     int addDamping = 0;
   };
 
+  // Return codes of solve(). They describe the returned state: a solve that
+  // stops early but ends below the gradient tolerance is converged.
+  enum SolveStatus
+  {
+    SOLVE_CONVERGED = 0,          // gradient infinity norm below epsilon at the returned state
+    SOLVE_NOT_CONVERGED = 1,      // stopped early (iteration limit, tiny step, failed line search) with a finite state
+    SOLVE_NUMERICAL_FAILURE = 2,  // non-finite energy, gradient, or step; the last finite iterate is returned
+  };
+  static const char *solveStatusName(int status);
+
   NewtonSolver(const double *x, SolverParam sp, PotentialEnergy_const_p energy_,
     const std::vector<int> &fixedDOFs, const double *fixedValues_ = nullptr);
 
@@ -55,6 +65,10 @@ public:
   void setStepFunc(StepFunc func) { stepFunc = func; }
 
   const EigenSupport::VXd &getx() const { return x; }
+  // Why the last solve() left its iteration loop, e.g. "gradient_tolerance".
+  const char *getLastStopReason() const { return lastStopReason; }
+  // Gradient infinity norm (free DOFs) at the state returned by the last solve().
+  double getLastGradientNorm() const { return lastGradientNorm; }
 
 protected:
   void filterVector(EigenSupport::VXd &v);
@@ -85,6 +99,8 @@ protected:
   double historyGradNormMin;
 
   StepFunc stepFunc;
+  const char *lastStopReason = "not_run";
+  double lastGradientNorm = -1.0;
 };
 }  // namespace NonlinearOptimization
 }  // namespace pgo

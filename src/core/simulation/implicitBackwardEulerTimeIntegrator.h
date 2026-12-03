@@ -32,6 +32,8 @@ protected:
   // internal buffers
   EigenSupport::SpMatD A, D;
   EigenSupport::VXd b;
+  // q at the start of the current step; the inertial term is evaluated in x - stepReference
+  EigenSupport::VXd stepReference;
 
   EigenSupport::VXd z;
   EigenSupport::VXd qz, qz1, qz2, temp0, zero;

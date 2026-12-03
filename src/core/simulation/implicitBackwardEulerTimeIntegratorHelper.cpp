@@ -30,9 +30,12 @@ ImplicitBackwardEulerEnergy::ImplicitBackwardEulerEnergy(ImplicitBackwardEulerTi
 
 double ImplicitBackwardEulerEnergy::func(ES::ConstRefVecXd x) const
 {
-  // x is u (the full position), not du
-  // 0.5 Au^2
-  double energy = ES::vTMv(intg->A, x, intg->temp0, 0) * 0.5;
+  // x is u (the full position); the inertial quadratic is evaluated in
+  // du = u - q, which equals 0.5 u^T A u - (b + A q)^T u up to a constant
+  // but does not lose small energy changes to cancellation for large q.
+  // 0.5 du^T A du - b^T du
+  const ES::VXd du = x - intg->stepReference;
+  double energy = ES::vTMv(intg->A, du, intg->temp0, 0) * 0.5 - du.dot(intg->b);
 
   for (size_t i = 0; i < intg->implicitModelsAll.size(); i++) {
     // elastic(u)
@@ -40,19 +43,16 @@ double ImplicitBackwardEulerEnergy::func(ES::ConstRefVecXd x) const
     energy += tempEnergy;
   }
 
-  // - b^T u
-  double last_term = x.dot(intg->b);
-
-  energy -= last_term;
-
   return energy;
 }
 
 void ImplicitBackwardEulerEnergy::gradient(ES::ConstRefVecXd x, ES::RefVecXd grad) const
 {
   // x is u (the full position)
-  // Au
-  ES::mv(intg->A, x, grad, 0);
+  // A du - b
+  const ES::VXd du = x - intg->stepReference;
+  ES::mv(intg->A, du, grad, 0);
+  grad -= intg->b;
 
   for (size_t i = 0; i < intg->implicitModelsAll.size(); i++) {
     ES::VXd &fint = *intg->implicitModelsAll_fint[i];
@@ -62,9 +62,6 @@ void ImplicitBackwardEulerEnergy::gradient(ES::ConstRefVecXd x, ES::RefVecXd gra
     intg->implicitModelsAll[i]->gradient(x, fint);
     grad += fint;
   }
-
-  //cblas_daxpy(intg->n3, -1.0, intg->b.data(), 1, grad.data(), 1);
-  grad -= intg->b;
 }
 
 void ImplicitBackwardEulerEnergy::hessian(ES::ConstRefVecXd x, ES::SpMatD &hess) const
@@ -106,13 +103,9 @@ int ImplicitBackwardEulerEnergy::getNumDOFs() const
 void ImplicitBackwardEulerEnergy::printImplicitEnergy(ES::ConstRefVecXd x) const
 {
   // x is u (the full position)
-  //std::cout << "Energy: ";
-  // 0.5 Au^2
-  double energy = ES::vTMv(intg->A, x, intg->temp0, 0) * 0.5;
-  // - b^T u
-  // double last_term = cblas_ddot(intg->n3, x.data(), 1, intg->b.data(), 1);
-  double last_term = x.dot(intg->b);
-  energy -= last_term;
+  // 0.5 du^T A du - b^T du, du = u - q
+  const ES::VXd du = x - intg->stepReference;
+  double energy = ES::vTMv(intg->A, du, intg->temp0, 0) * 0.5 - du.dot(intg->b);
 
   std::cout << "  main: " << energy << '\n';
 

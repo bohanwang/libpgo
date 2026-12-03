@@ -14,6 +14,7 @@
 #include "tetMeshDeformationModel.h"
 #include "triMeshGeo.h"
 #include "cubicMeshDeformationModel.h"
+#include "materialMaxStepPolynomialUtils.h"
 
 #include <algorithm>
 #include <array>
@@ -280,6 +281,28 @@ class TestImplicitBackwardEulerTimeIntegrator : public ImplicitBackwardEulerTime
 public:
   using ImplicitBackwardEulerTimeIntegrator::ImplicitBackwardEulerTimeIntegrator;
   using pgo::Simulation::TimeIntegrator::assembleImplicitModels;
+
+  // Assemble the step energy the way doTimestep() does, without solving.
+  void prepareStepEnergy()
+  {
+    assembleImplicitModels();
+    updateD();
+    updateA();
+    updateb();
+  }
+};
+
+// Zero energy with a diagonal Hessian pattern, so a mass matrix fits into it.
+class ZeroElasticEnergy : public FixedMaxStepEnergy
+{
+public:
+  explicit ZeroElasticEnergy(int n): FixedMaxStepEnergy(n, 1.0) {}
+  void createHessian(ES::SpMatD &hessian) const override
+  {
+    hessian.resize(getNumDOFs(), getNumDOFs());
+    hessian.setIdentity();
+    hessian.coeffs().setZero();
+  }
 };
 
 class TestTRBDF2TimeIntegrator : public TRBDF2TimeIntegrator
@@ -509,6 +532,53 @@ TEST(DeformationModelEnergyMaxStepGTest, ShellKeepsUnitStep)
   EXPECT_EQ(fixture.energy->getMaterialClampCount(), 0);
 }
 
+TEST(DeformationModelEnergyMaxStepGTest, BackwardEulerResolvesSmallStepsAtLargeDisplacement)
+{
+  initializeLogging();
+  ES::SpMatD mass(3, 3);
+  mass.setIdentity();
+  mass.coeffRef(0, 0) = 2;
+  mass.coeffRef(1, 1) = 3;
+  mass.coeffRef(2, 2) = 4;
+  constexpr double h = 1e-3, damping = .4;
+  TestImplicitBackwardEulerTimeIntegrator integrator(mass, std::make_shared<ZeroElasticEnergy>(3), damping, 0, h, 10, 1e-8);
+  const ES::VXd q = ES::VXd::Constant(3, -16384);
+  const ES::V3d velocity(.2, -.1, .5), force(.4, -.7, .2);
+  integrator.setqState(q, velocity, ES::V3d::Zero());
+  integrator.setExternalForce(force.data());
+  integrator.prepareStepEnergy();
+  const auto energy = integrator.getInternalEnergy();
+
+  // A step far below the size of q: the energy must not lose it to cancellation.
+  const ES::V3d du(std::ldexp(1., -12), -std::ldexp(1., -13), std::ldexp(1., -14));
+  const ES::VXd x = q + du;
+  const ES::M3d A = ES::M3d(mass) * (1 / (h * h) + damping / h);
+  const ES::V3d b = mass * velocity / h + force;
+  const double expected = .5 * du.dot(A * du) - du.dot(b);
+  EXPECT_DOUBLE_EQ(energy->func(q), 0);
+  EXPECT_NEAR(energy->func(x), expected, 1e-13);
+  ES::VXd g(3);
+  energy->gradient(x, g);
+  EXPECT_LT((g - (A * du - b)).norm(), 1e-10);
+  ES::SpMatD H;
+  energy->hessianDirect(x, H);
+  EXPECT_LT((ES::M3d(H) - A).norm(), 1e-9);
+  for (int i = 0; i < 3; ++i) {
+    constexpr double delta = 1.0 / 65536;
+    ES::VXd xp = x, xm = x;
+    xp[i] += delta;
+    xm[i] -= delta;
+    EXPECT_NEAR((energy->func(xp) - energy->func(xm)) / (2 * delta), g[i], 1e-9);
+  }
+
+  // The reference stays at the step start until the next step is assembled.
+  integrator.setSolution(x);
+  integrator.proceedTimestep();
+  EXPECT_NEAR(energy->func(x), expected, 1e-13);
+  integrator.prepareStepEnergy();
+  EXPECT_DOUBLE_EQ(energy->func(x), 0);
+}
+
 TEST(DeformationModelEnergyMaxStepGTest, ImplicitBackwardEulerTakesMinWithOtherEnergy)
 {
   EnergyFixture fixture = makeSingleTetFixture();
@@ -561,4 +631,104 @@ TEST(DeformationModelEnergyMaxStepGTest, TRBDF2TakesMinWithOtherEnergy)
   EXPECT_DOUBLE_EQ(integrator.getTRStageEnergy()->computeMaxStepSize(x, dx), 0.2);
   EXPECT_DOUBLE_EQ(std::static_pointer_cast<const pgo::Simulation::TRBDF2TimeIntegratorEnergy>(
     integrator.getTRStageEnergy())->getMinFeasibleAlphaThisSolve(), 0.2);
+}
+
+TEST(DeformationModelEnergyMaxStepGTest, SafetyClampNeverPassesTheFeasibleBound)
+{
+  using namespace pgo::SolidDeformationModel;
+  // Linear "determinant" 1e-6 - 2e6 alpha: feasible up to alpha = 5e-13, which
+  // is below the 1e-12 minimum clamp. The clamp must not round past the root.
+  pgo::BasicAlgorithms::CubicPolynomial poly;
+  poly.c0 = 1e-6;
+  poly.c1 = -2e6;
+  const ConservativeFeasibleAlphaResult result = findConservativeFeasibleAlpha(poly, 0.0);
+  EXPECT_FALSE(result.illegalInitialState);
+  EXPECT_GT(result.alpha, 0.0);
+  EXPECT_LE(result.alpha, 5e-13);
+  EXPECT_GE(poly.eval(result.alpha), 0.0);
+
+  // ordinary roots keep the interior safety factor
+  pgo::BasicAlgorithms::CubicPolynomial half;
+  half.c0 = 0.5;
+  half.c1 = -1.0;
+  EXPECT_NEAR(findConservativeFeasibleAlpha(half, 0.0).alpha, 0.5 * kMaterialMaxStepInteriorSafety, 1e-12);
+
+  EXPECT_LE(applyMaterialMaxStepSafetyClamp(5e-13), 5e-13);
+  EXPECT_DOUBLE_EQ(applyMaterialMaxStepSafetyClamp(2e-12), 2e-12 * kMaterialMaxStepInteriorSafety);
+  EXPECT_DOUBLE_EQ(applyMaterialMaxStepSafetyClamp(1.5), 1.0);
+  EXPECT_DOUBLE_EQ(applyMaterialMaxStepSafetyClamp(0.0), 0.0);
+}
+
+TEST(DeformationModelEnergyMaxStepGTest, NegativelyOrientedRestTetIsLegalAndLimitedLikeItsMirror)
+{
+  const std::vector<double> vertices = {
+    0.0, 0.0, 0.0,
+    1.0, 0.0, 0.0,
+    0.0, 1.0, 0.0,
+    0.0, 0.0, 1.0,
+  };
+  // Same geometry, vertices 1 and 2 swapped: det(Dm) < 0 while F = I at rest.
+  EnergyFixture reversed = makeTetFixture(vertices, { 0, 2, 1, 3 });
+  EnergyFixture forward = makeTetFixture(vertices, { 0, 1, 2, 3 });
+  const ES::VXd zeroU = ES::VXd::Zero(12);
+
+  const auto atRest = reversed.assembler->computeMaxStepObservation(reversed.restPositions.data(), zeroU.data());
+  EXPECT_FALSE(atRest.hasIllegalInitialState);
+  EXPECT_DOUBLE_EQ(atRest.alpha, 1.0);
+
+  // pushing the apex through the base plane inverts either tet at alpha = 0.5
+  ES::VXd du = ES::VXd::Zero(12);
+  du.segment<3>(9) = ES::V3d(0.0, 0.0, -2.0);
+  const double reversedAlpha = reversed.energy->computeMaxStepSize(zeroU, du);
+  const double forwardAlpha = forward.energy->computeMaxStepSize(zeroU, du);
+  EXPECT_GT(reversedAlpha, 0.0);
+  EXPECT_LT(reversedAlpha, 1.0);
+  EXPECT_NEAR(reversedAlpha, forwardAlpha, 1e-12);
+
+  // a harmless stretch keeps the full step for both orientations
+  ES::VXd stretch = ES::VXd::Zero(12);
+  stretch.segment<3>(9) = ES::V3d(0.0, 0.0, 0.5);
+  EXPECT_DOUBLE_EQ(reversed.energy->computeMaxStepSize(zeroU, stretch), 1.0);
+  EXPECT_DOUBLE_EQ(forward.energy->computeMaxStepSize(zeroU, stretch), 1.0);
+}
+
+TEST(DeformationModelEnergyMaxStepGTest, TinyTetIsLimitedExactlyLikeItsUnitSizedCopy)
+{
+  // A 0.1 mm tet has det(Dm) = 1e-12, so measured in det(Ds) units its whole
+  // volume would sit inside the absolute 1e-12 boundary tolerance of the
+  // root search. The limiter must be scale invariant.
+  const double scale = 1e-4;
+  const std::vector<double> unitVertices = {
+    0.0, 0.0, 0.0,
+    1.0, 0.0, 0.0,
+    0.0, 1.0, 0.0,
+    0.0, 0.0, 1.0,
+  };
+  std::vector<double> tinyVertices = unitVertices;
+  for (double &v : tinyVertices)
+    v *= scale;
+
+  EnergyFixture unit = makeTetFixture(unitVertices, { 0, 1, 2, 3 });
+  EnergyFixture tiny = makeTetFixture(tinyVertices, { 0, 1, 2, 3 });
+  const ES::VXd zeroU = ES::VXd::Zero(12);
+
+  // Push the apex 1.5 heights downward: det(Ds(1)) = -0.5 det(Dm), which for
+  // the tiny tet is -5e-13, inside an absolute 1e-12 tolerance band.
+  const ES::VXd unitDx = makeTetFlipDirection(4, 3, -1.5);
+  const ES::VXd tinyDx = makeTetFlipDirection(4, 3, -1.5 * scale);
+  EXPECT_LT(tetDeterminant(*tiny.mesh, 0, tiny.restPositions + tinyDx), 0.0);
+  EXPECT_GT(tetDeterminant(*tiny.mesh, 0, tiny.restPositions + tinyDx), -1e-12);
+
+  const double unitAlpha = unit.energy->computeMaxStepSize(zeroU, unitDx);
+  const double tinyAlpha = tiny.energy->computeMaxStepSize(zeroU, tinyDx);
+  EXPECT_LT(unitAlpha, 1.0);
+  EXPECT_GT(unitAlpha, 0.0);
+  EXPECT_NEAR(tinyAlpha, unitAlpha, 1e-9);
+  EXPECT_GT(tetDeterminant(*tiny.mesh, 0, tiny.restPositions + tinyAlpha * tinyDx), 0.0);
+
+  // An already inverted tiny tet is reported as illegal, not accepted because
+  // its determinant is "small".
+  const ES::VXd invertedU = makeTetFlipDirection(4, 3, -2.0 * scale);
+  const auto observation = tiny.assembler->computeMaxStepObservation((tiny.restPositions + invertedU).eval().data(), tinyDx.data());
+  EXPECT_TRUE(observation.hasIllegalInitialState);
 }

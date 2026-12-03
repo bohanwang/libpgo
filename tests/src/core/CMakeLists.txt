@@ -14,6 +14,16 @@ if (TARGET animationIO)
   gtest_discover_tests(animationLoader_gtest)
 endif()
 
+add_executable(newtonSolver_gtest newtonSolver_gtest.cpp)
+target_link_libraries(newtonSolver_gtest PRIVATE GTest::gtest_main nonlinearOptimization solidDeformationModel contact)
+set_property(TARGET newtonSolver_gtest PROPERTY FOLDER "tests/gtest")
+gtest_discover_tests(newtonSolver_gtest)
+
+add_executable(constraintFunctionsAssembler_gtest constraintFunctionsAssembler_gtest.cpp)
+target_link_libraries(constraintFunctionsAssembler_gtest PRIVATE GTest::gtest_main nonlinearOptimization)
+set_property(TARGET constraintFunctionsAssembler_gtest PROPERTY FOLDER "tests/gtest")
+gtest_discover_tests(constraintFunctionsAssembler_gtest)
+
 add_executable(basicIO_gtest basicIO_gtest.cpp)
 target_link_libraries(basicIO_gtest PRIVATE GTest::gtest_main basicIO)
 set_property(TARGET basicIO_gtest PROPERTY FOLDER "tests/gtest")
