@@ -9,12 +9,38 @@
 #include <chrono>
 #include <fstream>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace py = pybind11;
 
 #define STRINGIFY(x) #x
 #define MACRO_STRINGIFY(x) STRINGIFY(x)
+
+namespace
+{
+// Every binding that takes a handle goes through this check: a default-
+// constructed, failed or destroyed wrapper holds nullptr, and the C API
+// dereferences its handles unchecked.
+template<typename Handle>
+Handle requireHandle(Handle handle, const char *typeName)
+{
+  if (handle == nullptr)
+    throw py::value_error(std::string(typeName) + " handle is null (never created, or already destroyed)");
+  return handle;
+}
+
+// Frees the handle once and resets the wrapper, so destroying twice (or
+// destroying a default-constructed wrapper) is a no-op.
+template<typename Wrapper, typename Destroy>
+void destroyHandle(Wrapper &wrapper, Destroy destroy)
+{
+  if (wrapper.handle != nullptr) {
+    destroy(wrapper.handle);
+    wrapper.handle = nullptr;
+  }
+}
+}  // namespace
 
 void pypgo_init(py::module &m)
 {
@@ -34,6 +60,7 @@ void pypgo_init(py::module &m)
   SparseMatrix_class.def(py::init<>());
 
   using pyArrayFloat = py::array_t<float, py::array::c_style | py::array::forcecast>;
+  using pyArrayDouble = py::array_t<double, py::array::c_style | py::array::forcecast>;
   using pyArrayInt = py::array_t<int, py::array::c_style | py::array::forcecast>;
 
   m.def(
@@ -58,20 +85,23 @@ void pypgo_init(py::module &m)
   m.def(
     "create_tetmeshgeo_from_file", [](const std::string &filename) -> TetMeshGeo {
       pgoTetMeshGeoStructHandle tetmesh = pgo_create_tetmeshgeo_from_file(const_cast<char *>(filename.c_str()));
+      if (tetmesh == nullptr)
+        throw std::runtime_error("Failed to load a tet mesh from " + filename);
       return TetMeshGeo(tetmesh);
     });
 
-  m.def("tetmeshgeo_get_num_vertices", [](TetMeshGeo m) -> int {
-    return pgo_tetmeshgeo_get_num_vertices(m.handle);
+  m.def("tetmeshgeo_get_num_vertices", [](const TetMeshGeo &m) -> int {
+    return pgo_tetmeshgeo_get_num_vertices(requireHandle(m.handle, "TetMeshGeo"));
   });
 
-  m.def("tetmeshgeo_get_num_tets", [](TetMeshGeo m) -> int {
-    return pgo_tetmeshgeo_get_num_tets(m.handle);
+  m.def("tetmeshgeo_get_num_tets", [](const TetMeshGeo &m) -> int {
+    return pgo_tetmeshgeo_get_num_tets(requireHandle(m.handle, "TetMeshGeo"));
   });
 
-  m.def("tetmeshgeo_get_vertices", [](TetMeshGeo m) -> py::array_t<float> {
-    Eigen::VectorXd vtx(pgo_tetmeshgeo_get_num_vertices(m.handle) * 3);
-    pgo_tetmeshgeo_get_vertices(m.handle, vtx.data());
+  m.def("tetmeshgeo_get_vertices", [](const TetMeshGeo &m) -> py::array_t<float> {
+    pgoTetMeshGeoStructHandle handle = requireHandle(m.handle, "TetMeshGeo");
+    Eigen::VectorXd vtx(pgo_tetmeshgeo_get_num_vertices(handle) * 3);
+    pgo_tetmeshgeo_get_vertices(handle, vtx.data());
 
     auto ret = py::array_t<float>(vtx.size());
     py::buffer_info binfo = ret.request();
@@ -79,17 +109,18 @@ void pypgo_init(py::module &m)
     return ret;
   });
 
-  m.def("tetmeshgeo_get_tets", [](TetMeshGeo m) -> py::array_t<int> {
-    auto ret = py::array_t<int>(pgo_tetmeshgeo_get_num_tets(m.handle) * 4);
+  m.def("tetmeshgeo_get_tets", [](const TetMeshGeo &m) -> py::array_t<int> {
+    pgoTetMeshGeoStructHandle handle = requireHandle(m.handle, "TetMeshGeo");
+    auto ret = py::array_t<int>(pgo_tetmeshgeo_get_num_tets(handle) * 4);
     py::buffer_info binfo = ret.request();
 
-    pgo_tetmeshgeo_get_tets(m.handle, (int *)binfo.ptr);
+    pgo_tetmeshgeo_get_tets(handle, (int *)binfo.ptr);
 
     return ret;
   });
 
-  m.def("destroy_tetmeshgeo", [](TetMeshGeo tetmesh) {
-    pgo_destroy_tetmeshgeo(tetmesh.handle);
+  m.def("destroy_tetmeshgeo", [](TetMeshGeo &tetmesh) {
+    destroyHandle(tetmesh, pgo_destroy_tetmeshgeo);
   });
 
   m.def("create_tetmesh", [](pyArrayFloat vertices, pyArrayInt elements, float E, float nu, float density) -> TetMesh {
@@ -107,26 +138,31 @@ void pypgo_init(py::module &m)
     Eigen::VectorXi tets = Eigen::Map<const Eigen::VectorXi>((int *)tetInfo.ptr, tetInfo.size);
 
     pgoTetMeshStructHandle tetmesh = pgo_create_tetmesh((int)vertexPosDouble.size() / 3, vertexPosDouble.data(), (int)tets.size() / 4, tets.data(), (double)E, (double)nu, (double)density);
+    if (tetmesh == nullptr)
+      throw std::runtime_error("Failed to create a tet mesh");
     return TetMesh(tetmesh);
   });
 
   m.def("create_tetmesh_from_file", [](const std::string &tetmeshFilename) -> TetMesh {
     pgoTetMeshStructHandle tetmesh = pgo_create_tetmesh_from_file(const_cast<char *>(tetmeshFilename.c_str()));
+    if (tetmesh == nullptr)
+      throw std::runtime_error("Failed to load a tet mesh from " + tetmeshFilename);
     return TetMesh(tetmesh);
   });
 
-  m.def("destroy_tetmesh", [](TetMesh tetmesh) {
-    pgo_destroy_tetmesh(tetmesh.handle);
+  m.def("destroy_tetmesh", [](TetMesh &tetmesh) {
+    destroyHandle(tetmesh, pgo_destroy_tetmesh);
   });
 
   m.def("save_tetmesh_to_file", [](const TetMesh &tetmesh, const std::string &tetmeshFilename) {
-    pgo_save_tetmesh_to_file(tetmesh.handle, const_cast<char *>(tetmeshFilename.c_str()));
+    pgo_save_tetmesh_to_file(requireHandle(tetmesh.handle, "TetMesh"), const_cast<char *>(tetmeshFilename.c_str()));
   });
 
-  m.def("get_tetmesh_vertex_positions", [](TetMesh &tetmesh) -> py::array_t<float> {
-    int nVertices = pgo_tetmesh_get_num_vertices(tetmesh.handle);
+  m.def("get_tetmesh_vertex_positions", [](const TetMesh &tetmesh) -> py::array_t<float> {
+    pgoTetMeshStructHandle handle = requireHandle(tetmesh.handle, "TetMesh");
+    int nVertices = pgo_tetmesh_get_num_vertices(handle);
     Eigen::VectorXd vertices(nVertices * 3);
-    pgo_tetmesh_get_vertices(tetmesh.handle, vertices.data());
+    pgo_tetmesh_get_vertices(handle, vertices.data());
     auto ret = py::array_t<float>(nVertices * 3);
     py::buffer_info binfo = ret.request();
     (Eigen::Map<Eigen::VectorXf>((float *)binfo.ptr, nVertices * 3)) = vertices.cast<float>();
@@ -134,10 +170,11 @@ void pypgo_init(py::module &m)
     return ret;
   });
 
-  m.def("get_tetmesh_element_indices", [](TetMesh &tetmesh) -> py::array_t<int> {
-    int nElements = pgo_tetmesh_get_num_tets(tetmesh.handle);
+  m.def("get_tetmesh_element_indices", [](const TetMesh &tetmesh) -> py::array_t<int> {
+    pgoTetMeshStructHandle handle = requireHandle(tetmesh.handle, "TetMesh");
+    int nElements = pgo_tetmesh_get_num_tets(handle);
     Eigen::VectorXi elements(nElements * 4);
-    pgo_tetmesh_get_elements(tetmesh.handle, elements.data());
+    pgo_tetmesh_get_elements(handle, elements.data());
     auto ret = py::array_t<int>(nElements * 4);
     py::buffer_info binfo = ret.request();
     (Eigen::Map<Eigen::VectorXi>((int *)binfo.ptr, nElements * 4)) = elements.cast<int>();
@@ -145,9 +182,8 @@ void pypgo_init(py::module &m)
     return ret;
   });
 
-  m.def("update_tetmesh_vertices", [](TetMesh &tetmesh, pyArrayFloat vtxNew) -> TetMesh {
-    if (tetmesh.handle == nullptr)
-      throw py::value_error("Cannot update a null tetmesh handle");
+  m.def("update_tetmesh_vertices", [](const TetMesh &tetmesh, pyArrayFloat vtxNew) -> TetMesh {
+    requireHandle(tetmesh.handle, "TetMesh");
 
     // Read the caller's array without reshaping it.
     py::buffer_info vtxInfo = vtxNew.request();
@@ -172,23 +208,24 @@ void pypgo_init(py::module &m)
   });
 
   m.def(
-    "create_element_laplacian_matrix", [](TetMeshGeo tetmesh, int face_neighbor, int n_repreat, int scale) -> SparseMatrix {
-      pgoSparseMatrixStructHandle mat = pgo_create_tet_laplacian_matrix(tetmesh.handle, face_neighbor, n_repreat, scale);
+    "create_element_laplacian_matrix", [](const TetMeshGeo &tetmesh, int face_neighbor, int n_repreat, int scale) -> SparseMatrix {
+      pgoSparseMatrixStructHandle mat = pgo_create_tet_laplacian_matrix(requireHandle(tetmesh.handle, "TetMeshGeo"), face_neighbor, n_repreat, scale);
       return SparseMatrix(mat);
     });
 
   m.def(
-    "create_tet_biharmonic_gradient_matrix", [](TetMeshGeo tetmesh, int face_neighbor, int scale) -> SparseMatrix {
-      pgoSparseMatrixStructHandle mat = pgo_create_tet_biharmonic_gradient_matrix(tetmesh.handle, face_neighbor, scale);
+    "create_tet_biharmonic_gradient_matrix", [](const TetMeshGeo &tetmesh, int face_neighbor, int scale) -> SparseMatrix {
+      pgoSparseMatrixStructHandle mat = pgo_create_tet_biharmonic_gradient_matrix(requireHandle(tetmesh.handle, "TetMeshGeo"), face_neighbor, scale);
       return SparseMatrix(mat);
     });
 
   m.def(
-    "conjugate_mv", [](SparseMatrix m, pyArrayFloat v) -> double {
+    "conjugate_mv", [](const SparseMatrix &m, pyArrayFloat v) -> double {
+      pgoSparseMatrixStructHandle mat = requireHandle(m.handle, "SparseMatrix");
       py::buffer_info binfo = v.request();
       Eigen::VectorXd vd = (Eigen::Map<Eigen::VectorXf>((float *)binfo.ptr, binfo.size)).cast<double>();
 
-      double ret = pgo_conjugate_mv(m.handle, vd.data());
+      double ret = pgo_conjugate_mv(mat, vd.data());
       return ret;
     });
 
@@ -205,13 +242,13 @@ void pypgo_init(py::module &m)
   //     return ret;
   //   });
 
-  m.def("sparse_matrix_get_num_entries", [](SparseMatrix m) -> int64_t {
-    pgoSparseMatrixStructHandle mat = m.handle;
+  m.def("sparse_matrix_get_num_entries", [](const SparseMatrix &m) -> int64_t {
+    pgoSparseMatrixStructHandle mat = requireHandle(m.handle, "SparseMatrix");
     return pgo_sparse_matrix_get_num_entries(mat);
   });
 
-  m.def("sparse_matrix_get_row_indices", [](SparseMatrix m) -> py::array_t<int> {
-    pgoSparseMatrixStructHandle mat = m.handle;
+  m.def("sparse_matrix_get_row_indices", [](const SparseMatrix &m) -> py::array_t<int> {
+    pgoSparseMatrixStructHandle mat = requireHandle(m.handle, "SparseMatrix");
     int64_t nonZeros = pgo_sparse_matrix_get_num_entries(mat);
     auto ret = py::array_t<int>(nonZeros);
     py::buffer_info bInfo = ret.request();
@@ -219,8 +256,8 @@ void pypgo_init(py::module &m)
     return ret;
   });
 
-  m.def("sparse_matrix_get_col_indices", [](SparseMatrix m) -> py::array_t<int> {
-    pgoSparseMatrixStructHandle mat = m.handle;
+  m.def("sparse_matrix_get_col_indices", [](const SparseMatrix &m) -> py::array_t<int> {
+    pgoSparseMatrixStructHandle mat = requireHandle(m.handle, "SparseMatrix");
     int64_t nonZeros = pgo_sparse_matrix_get_num_entries(mat);
     auto ret = py::array_t<int>(nonZeros);
     py::buffer_info bInfo = ret.request();
@@ -228,8 +265,8 @@ void pypgo_init(py::module &m)
     return ret;
   });
 
-  m.def("sparse_matrix_get_values", [](SparseMatrix m) -> py::array_t<float> {
-    pgoSparseMatrixStructHandle mat = m.handle;
+  m.def("sparse_matrix_get_values", [](const SparseMatrix &m) -> py::array_t<float> {
+    pgoSparseMatrixStructHandle mat = requireHandle(m.handle, "SparseMatrix");
     int64_t nonZeros = pgo_sparse_matrix_get_num_entries(mat);
     auto ret = py::array_t<float>(nonZeros);
     py::buffer_info bInfo = ret.request();
@@ -239,18 +276,19 @@ void pypgo_init(py::module &m)
     return ret;
   });
 
-  m.def("destroy_sparse_matrix", [](SparseMatrix m) {
-    pgo_destroy_sparse_matrix(m.handle);
+  m.def("destroy_sparse_matrix", [](SparseMatrix &m) {
+    destroyHandle(m, pgo_destroy_sparse_matrix);
   });
 
-  m.def("create_tet_gradient_matrix", [](TetMeshGeo m) -> SparseMatrix {
-    return SparseMatrix(pgo_create_tet_gradient_matrix(m.handle));
+  m.def("create_tet_gradient_matrix", [](const TetMeshGeo &m) -> SparseMatrix {
+    return SparseMatrix(pgo_create_tet_gradient_matrix(requireHandle(m.handle, "TetMeshGeo")));
   });
 
-  m.def("create_tet_gradient_per_element_matrix", [](TetMeshGeo m) -> py::array_t<float> {
-    int nTets = pgo_tetmeshgeo_get_num_tets(m.handle);
+  m.def("create_tet_gradient_per_element_matrix", [](const TetMeshGeo &m) -> py::array_t<float> {
+    pgoTetMeshGeoStructHandle handle = requireHandle(m.handle, "TetMeshGeo");
+    int nTets = pgo_tetmeshgeo_get_num_tets(handle);
     Eigen::VectorXd v(nTets * 9 * 12);
-    pgo_create_tet_gradient_per_element_matrix(m.handle, v.data());
+    pgo_create_tet_gradient_per_element_matrix(handle, v.data());
 
     auto ret = py::array_t<float>({ nTets, 12, 9 });
     py::buffer_info bInfo = ret.request();
@@ -259,45 +297,41 @@ void pypgo_init(py::module &m)
     return ret;
   });
 
-  m.def("create_smooth_rs_energy", [](TetMeshGeo tetmesh, double coeffR, double coeffS) -> SmoothRSEnergy {
-    std::cout << "zz" << coeffR << ',' << coeffS << std::endl;
-    pgoSmoothRSEnergyStructHandle h = pgo_create_smooth_rs_energy(tetmesh.handle, coeffR, coeffS);
-    return SmoothRSEnergy(h);
+  m.def("create_smooth_rs_energy", [](const TetMeshGeo &tetmesh, double coeffR, double coeffS) -> SmoothRSEnergy {
+    pgoTetMeshGeoStructHandle meshHandle = requireHandle(tetmesh.handle, "TetMeshGeo");
+    // the energy keeps its own copy of the mesh, so the mesh may be destroyed first
+    pgoSmoothRSEnergyStructHandle h = pgo_create_smooth_rs_energy(meshHandle, coeffR, coeffS);
+    if (h == nullptr)
+      throw std::runtime_error("Failed to create a SmoothRSEnergy (libpgo was built without MKL)");
+    return SmoothRSEnergy(h, pgo_tetmeshgeo_get_num_vertices(meshHandle) * 3);
   });
 
-  m.def("destroy_smooth_rs_energy", [](SmoothRSEnergy energy) {
-    pgo_destroy_smooth_rs_energy(energy.handle);
+  m.def("destroy_smooth_rs_energy", [](SmoothRSEnergy &energy) {
+    destroyHandle(energy, pgo_destroy_smooth_rs_energy);
   });
 
-  m.def("smooth_rs_energy_func", [](SmoothRSEnergy energy, py::array_t<float> x) -> double {
-    py::buffer_info xInfo = x.request();
+  // x: positions of all mesh vertices, a 1-D array of 3 x #vertices numbers
+  // (any layout or numeric dtype; it is converted to contiguous float64)
+  auto requireEnergyInput = [](const SmoothRSEnergy &energy, const pyArrayDouble &x) -> const double * {
+    requireHandle(energy.handle, "SmoothRSEnergy");
+    if (x.ndim() != 1 || x.size() != (py::ssize_t)energy.numDOFs)
+      throw py::value_error("Expected a 1-D x array of " + std::to_string(energy.numDOFs) + " values (3 per mesh vertex)");
+    return x.data();
+  };
 
-    if (xInfo.ndim != (py::ssize_t)1 || xInfo.format != py::format_descriptor<float>::format()) {
-      std::cerr << "Wrong x type:" << xInfo.format << std::endl;
-      return 1e20;
-    }
-
-    Eigen::VectorXd xDouble = Eigen::Map<const Eigen::VectorXf>((float *)xInfo.ptr, xInfo.size).cast<double>();
-    return pgo_smooth_rs_energy_func(energy.handle, xDouble.data());
+  m.def("smooth_rs_energy_func", [requireEnergyInput](const SmoothRSEnergy &energy, pyArrayDouble x) -> double {
+    const double *xData = requireEnergyInput(energy, x);
+    return pgo_smooth_rs_energy_func(energy.handle, const_cast<double *>(xData));
   });
 
-  m.def("smooth_rs_energy_grad", [](SmoothRSEnergy energy, py::array_t<float> x) -> py::array_t<float> {
-    py::buffer_info xInfo = x.request();
-    auto grad = py::array_t<float>(xInfo.size);
+  m.def("smooth_rs_energy_grad", [requireEnergyInput](const SmoothRSEnergy &energy, pyArrayDouble x) -> py::array_t<float> {
+    const double *xData = requireEnergyInput(energy, x);
 
+    Eigen::VectorXd gradDouble = Eigen::VectorXd::Zero(energy.numDOFs);
+    pgo_smooth_rs_energy_grad(energy.handle, const_cast<double *>(xData), gradDouble.data());
+
+    auto grad = py::array_t<float>(energy.numDOFs);
     py::buffer_info gradInfo = grad.request();
-    memset(gradInfo.ptr, 0, sizeof(float) * gradInfo.size);
-
-    if (xInfo.ndim != (py::ssize_t)1 || xInfo.format != py::format_descriptor<float>::format()) {
-      std::cerr << "Wrong x type:" << xInfo.format << std::endl;
-      return grad;
-    }
-
-    Eigen::VectorXd xDouble = Eigen::Map<const Eigen::VectorXf>((float *)xInfo.ptr, xInfo.size).cast<double>();
-    Eigen::VectorXd gradDouble(xInfo.size);
-    gradDouble.setZero();
-    pgo_smooth_rs_energy_grad(energy.handle, xDouble.data(), gradDouble.data());
-
     (Eigen::Map<Eigen::VectorXf>((float *)gradInfo.ptr, gradInfo.size)) = gradDouble.cast<float>();
 
     return grad;
@@ -322,17 +356,18 @@ void pypgo_init(py::module &m)
       return TriMeshGeo(trimesh);
     });
 
-  m.def("trimeshgeo_get_num_vertices", [](TriMeshGeo m) -> int {
-    return pgo_trimeshgeo_get_num_vertices(m.handle);
+  m.def("trimeshgeo_get_num_vertices", [](const TriMeshGeo &m) -> int {
+    return pgo_trimeshgeo_get_num_vertices(requireHandle(m.handle, "TriMeshGeo"));
   });
 
-  m.def("trimeshgeo_get_num_triangles", [](TriMeshGeo m) -> int {
-    return pgo_trimeshgeo_get_num_triangles(m.handle);
+  m.def("trimeshgeo_get_num_triangles", [](const TriMeshGeo &m) -> int {
+    return pgo_trimeshgeo_get_num_triangles(requireHandle(m.handle, "TriMeshGeo"));
   });
 
-  m.def("trimeshgeo_get_vertices", [](TriMeshGeo m) -> py::array_t<float> {
-    Eigen::VectorXd vtx(pgo_trimeshgeo_get_num_vertices(m.handle) * 3);
-    pgo_trimeshgeo_get_vertices(m.handle, vtx.data());
+  m.def("trimeshgeo_get_vertices", [](const TriMeshGeo &m) -> py::array_t<float> {
+    pgoTriMeshGeoStructHandle handle = requireHandle(m.handle, "TriMeshGeo");
+    Eigen::VectorXd vtx(pgo_trimeshgeo_get_num_vertices(handle) * 3);
+    pgo_trimeshgeo_get_vertices(handle, vtx.data());
 
     auto ret = py::array_t<float>(vtx.size());
     py::buffer_info binfo = ret.request();
@@ -340,33 +375,39 @@ void pypgo_init(py::module &m)
     return ret;
   });
 
-  m.def("trimeshgeo_get_triangles", [](TriMeshGeo m) -> py::array_t<int> {
-    auto ret = py::array_t<int>(pgo_trimeshgeo_get_num_triangles(m.handle) * 3);
+  m.def("trimeshgeo_get_triangles", [](const TriMeshGeo &m) -> py::array_t<int> {
+    pgoTriMeshGeoStructHandle handle = requireHandle(m.handle, "TriMeshGeo");
+    auto ret = py::array_t<int>(pgo_trimeshgeo_get_num_triangles(handle) * 3);
     py::buffer_info binfo = ret.request();
 
-    pgo_trimeshgeo_get_triangles(m.handle, (int *)binfo.ptr);
+    pgo_trimeshgeo_get_triangles(handle, (int *)binfo.ptr);
 
     return ret;
   });
 
-  m.def("destroy_trimeshgeo", [](TriMeshGeo m) {
-    pgo_destroy_trimeshgeo(m.handle);
+  m.def("destroy_trimeshgeo", [](TriMeshGeo &m) {
+    destroyHandle(m, pgo_destroy_trimeshgeo);
   });
 
-  m.def("mesh_segmentation", [](TriMeshGeo m, int nSegs) -> py::array_t<int> {
-    auto ret = py::array_t<int>(pgo_trimeshgeo_get_num_triangles(m.handle));
+  m.def("mesh_segmentation", [](const TriMeshGeo &m, int nSegs) -> py::array_t<int> {
+    pgoTriMeshGeoStructHandle handle = requireHandle(m.handle, "TriMeshGeo");
+    auto ret = py::array_t<int>(pgo_trimeshgeo_get_num_triangles(handle));
     py::buffer_info binfo = ret.request();
 
-    pgo_mesh_segmentation(m.handle, nSegs, (int *)binfo.ptr);
+    pgo_mesh_segmentation(handle, nSegs, (int *)binfo.ptr);
 
     return ret;
   });
 
-  m.def("mesh_isotropic_remeshing", [](TriMeshGeo m, double targetEdgeLength, int nIter, double angleThreshold) -> TriMeshGeo {
-    return TriMeshGeo(pgo_mesh_isotropic_remeshing(m.handle, targetEdgeLength, nIter, angleThreshold));
+  m.def("mesh_isotropic_remeshing", [](const TriMeshGeo &m, double targetEdgeLength, int nIter, double angleThreshold) -> TriMeshGeo {
+    pgoTriMeshGeoStructHandle remeshed = pgo_mesh_isotropic_remeshing(requireHandle(m.handle, "TriMeshGeo"), targetEdgeLength, nIter, angleThreshold);
+    if (remeshed == nullptr)
+      throw std::runtime_error("Isotropic remeshing is unavailable (libpgo was built without CGAL)");
+    return TriMeshGeo(remeshed);
   });
 
-  m.def("trimesh_closest_distances", [](TriMeshGeo m, pyArrayFloat queryPt) -> py::array_t<float> {
+  m.def("trimesh_closest_distances", [](const TriMeshGeo &m, pyArrayFloat queryPt) -> py::array_t<float> {
+    requireHandle(m.handle, "TriMeshGeo");
     py::buffer_info quertPtInfo = queryPt.request();
     if (quertPtInfo.ndim != (py::ssize_t)1 || quertPtInfo.format != py::format_descriptor<float>::format()) {
       std::cerr << "Wrong vertex type:" << quertPtInfo.ndim << ',' << quertPtInfo.format << std::endl;
@@ -385,7 +426,8 @@ void pypgo_init(py::module &m)
     return ret;
   });
 
-  m.def("tetmesh_barycentric_weights", [](TetMeshGeo m, pyArrayFloat queryPt) -> std::tuple<py::array_t<float>, py::array_t<int>> {
+  m.def("tetmesh_barycentric_weights", [](const TetMeshGeo &m, pyArrayFloat queryPt) -> std::tuple<py::array_t<float>, py::array_t<int>> {
+    requireHandle(m.handle, "TetMeshGeo");
     py::buffer_info quertPtInfo = queryPt.request();
     if (quertPtInfo.ndim != (py::ssize_t)1 || quertPtInfo.format != py::format_descriptor<float>::format()) {
       std::cerr << "Wrong vertex type:" << quertPtInfo.ndim << ',' << quertPtInfo.format << std::endl;

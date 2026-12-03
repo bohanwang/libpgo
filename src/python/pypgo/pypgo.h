@@ -2,6 +2,10 @@
 
 #include "pgo_c.h"
 
+// Python-side wrappers around C API handles. They do not own the handle:
+// the matching destroy_* function frees it and resets "handle" to nullptr,
+// and every binding rejects a null handle with ValueError.
+
 struct TetMeshGeo
 {
   TetMeshGeo():
@@ -40,10 +44,11 @@ struct SmoothRSEnergy
   SmoothRSEnergy():
     handle(nullptr) {}
 
-  SmoothRSEnergy(pgoSmoothRSEnergyStructHandle h):
-    handle(h) {}
+  SmoothRSEnergy(pgoSmoothRSEnergyStructHandle h, int numDOFs_ = 0):
+    handle(h), numDOFs(numDOFs_) {}
 
   pgoSmoothRSEnergyStructHandle handle;
+  int numDOFs = 0;  // length of the x vector the energy takes (3 x #vertices)
 };
 
 struct SparseMatrix

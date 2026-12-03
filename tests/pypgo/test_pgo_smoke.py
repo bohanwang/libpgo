@@ -282,3 +282,118 @@ def test_scripts_print_usage_for_missing_arguments(script: str, argv, capsys: py
         module.main(argv)
     assert exit_info.value.code == 2
     assert "usage:" in capsys.readouterr().err
+
+
+def test_loading_a_missing_mesh_file_raises(tmp_path: Path):
+    missing = str(tmp_path / "missing.veg")
+    with pytest.raises(RuntimeError, match="missing.veg"):
+        pypgo.create_tetmesh_from_file(missing)
+    with pytest.raises(RuntimeError, match="missing.veg"):
+        pypgo.create_tetmeshgeo_from_file(missing)
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: pypgo.get_tetmesh_vertex_positions(pypgo.TetMesh()),
+        lambda: pypgo.get_tetmesh_element_indices(pypgo.TetMesh()),
+        lambda: pypgo.save_tetmesh_to_file(pypgo.TetMesh(), "unused.veg"),
+        lambda: pypgo.tetmeshgeo_get_num_vertices(pypgo.TetMeshGeo()),
+        lambda: pypgo.tetmeshgeo_get_vertices(pypgo.TetMeshGeo()),
+        lambda: pypgo.tetmeshgeo_get_tets(pypgo.TetMeshGeo()),
+        lambda: pypgo.create_tet_gradient_matrix(pypgo.TetMeshGeo()),
+        lambda: pypgo.create_smooth_rs_energy(pypgo.TetMeshGeo(), 1.0, 1.0),
+        lambda: pypgo.sparse_matrix_get_values(pypgo.SparseMatrix()),
+        lambda: pypgo.trimeshgeo_get_vertices(pypgo.TriMeshGeo()),
+        lambda: pypgo.smooth_rs_energy_func(pypgo.SmoothRSEnergy(), np.zeros(12, dtype=np.float32)),
+        lambda: pypgo.smooth_rs_energy_grad(pypgo.SmoothRSEnergy(), np.zeros(12, dtype=np.float32)),
+    ],
+)
+def test_null_handles_raise_instead_of_crashing(call):
+    with pytest.raises(ValueError, match="null"):
+        call()
+
+
+def test_destroy_is_idempotent_and_invalidates_the_handle():
+    tetmesh = _create_unit_tetmesh()
+    pypgo.destroy_tetmesh(tetmesh)
+    pypgo.destroy_tetmesh(tetmesh)
+    with pytest.raises(ValueError, match="null"):
+        pypgo.get_tetmesh_vertex_positions(tetmesh)
+
+    tetmeshgeo = pypgo.create_tetmeshgeo(TET_VERTICES.ravel(), TET_ELEMENTS.ravel())
+    matrix = pypgo.create_tet_gradient_matrix(tetmeshgeo)
+    pypgo.destroy_sparse_matrix(matrix)
+    pypgo.destroy_sparse_matrix(matrix)
+    pypgo.destroy_tetmeshgeo(tetmeshgeo)
+    pypgo.destroy_tetmeshgeo(tetmeshgeo)
+    with pytest.raises(ValueError, match="null"):
+        pypgo.tetmeshgeo_get_num_vertices(tetmeshgeo)
+
+    trimesh = pypgo.create_trimeshgeo(TRI_VERTICES.ravel(), TRI_ELEMENTS.ravel())
+    pypgo.destroy_trimeshgeo(trimesh)
+    pypgo.destroy_trimeshgeo(trimesh)
+
+    # destroying a default-constructed (null) handle is a no-op
+    pypgo.destroy_tetmesh(pypgo.TetMesh())
+    pypgo.destroy_smooth_rs_energy(pypgo.SmoothRSEnergy())
+
+
+def _create_smooth_rs_energy_or_skip(tetmesh, coeff_r=1.0, coeff_s=1.0):
+    try:
+        return pypgo.create_smooth_rs_energy(tetmesh, coeff_r, coeff_s)
+    except RuntimeError as error:
+        pytest.skip(f"SmoothRSEnergy unavailable: {error}")
+
+
+def test_smooth_rs_energy_validates_its_input_arrays():
+    tetmesh = pypgo.create_tetmeshgeo_from_file(str(TORUS_VEG))
+    energy = _create_smooth_rs_energy_or_skip(tetmesh)
+    try:
+        num_dofs = pypgo.tetmeshgeo_get_num_vertices(tetmesh) * 3
+        rng = np.random.default_rng(0)
+        x = (pypgo.tetmeshgeo_get_vertices(tetmesh) + 0.01 * rng.standard_normal(num_dofs)).astype(np.float32)
+
+        f = pypgo.smooth_rs_energy_func(energy, x)
+        g = pypgo.smooth_rs_energy_grad(energy, x)
+        assert np.isfinite(f) and f > 0
+        assert g.shape == (num_dofs,)
+        assert np.isfinite(g).all()
+
+        # a strided view holds the same values: it used to be read as if contiguous
+        storage = np.zeros(2 * num_dofs, dtype=np.float32)
+        storage[::2] = x
+        view = storage[::2]
+        assert pypgo.smooth_rs_energy_func(energy, view) == pytest.approx(f, rel=1e-12)
+        np.testing.assert_allclose(pypgo.smooth_rs_energy_grad(energy, view), g, rtol=1e-6, atol=1e-6)
+
+        # float64 input is converted instead of being rejected
+        assert pypgo.smooth_rs_energy_func(energy, x.astype(np.float64)) == pytest.approx(f, rel=1e-12)
+
+        # short or long arrays used to be read (and, for the gradient, written) out of bounds
+        for bad in (x[:-3], np.concatenate([x, x[:3]]), np.reshape(x, (-1, 3))):
+            with pytest.raises(ValueError, match=str(num_dofs)):
+                pypgo.smooth_rs_energy_func(energy, bad)
+            with pytest.raises(ValueError, match=str(num_dofs)):
+                pypgo.smooth_rs_energy_grad(energy, bad)
+    finally:
+        pypgo.destroy_smooth_rs_energy(energy)
+        pypgo.destroy_tetmeshgeo(tetmesh)
+
+    with pytest.raises(ValueError, match="null"):
+        pypgo.smooth_rs_energy_func(energy, x)
+
+
+def test_smooth_rs_energy_does_not_depend_on_its_tetmesh_after_creation():
+    tetmesh = pypgo.create_tetmeshgeo(TET_VERTICES.ravel(), TET_ELEMENTS.ravel())
+    energy = _create_smooth_rs_energy_or_skip(tetmesh)
+    try:
+        x = TET_VERTICES.ravel() * 1.1
+        f = pypgo.smooth_rs_energy_func(energy, x)
+        pypgo.destroy_tetmeshgeo(tetmesh)
+        # the energy used to keep a reference to the destroyed mesh
+        assert pypgo.smooth_rs_energy_func(energy, x) == pytest.approx(f, rel=1e-12)
+        assert pypgo.smooth_rs_energy_grad(energy, x).shape == (12,)
+    finally:
+        pypgo.destroy_smooth_rs_energy(energy)
+        pypgo.destroy_tetmeshgeo(tetmesh)
