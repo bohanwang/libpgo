@@ -428,3 +428,36 @@ def test_mesh_segmentation_raises_instead_of_returning_uninitialized_ids():
             pypgo.mesh_segmentation(trimesh, 2)
     finally:
         pypgo.destroy_trimeshgeo(trimesh)
+
+
+def test_conjugate_mv_checks_the_vector_length():
+    # two tets sharing a face; the element Laplacian, repeated 3 times, is 6 x 6
+    vertices = np.concatenate([TET_VERTICES, [[1.0, 1.0, 1.0]]]).astype(np.float32)
+    tets = np.array([0, 1, 2, 3, 1, 2, 3, 4], dtype=np.int32)
+    tetmesh = pypgo.create_tetmeshgeo(vertices.ravel(), tets)
+    laplacian = pypgo.create_element_laplacian_matrix(tetmesh, 1, 3, 0)
+    gradient = pypgo.create_tet_gradient_matrix(tetmesh)
+    try:
+        rows = pypgo.sparse_matrix_get_row_indices(laplacian)
+        cols = pypgo.sparse_matrix_get_col_indices(laplacian)
+        values = pypgo.sparse_matrix_get_values(laplacian)
+        n = int(max(rows.max(), cols.max())) + 1
+        assert n == 6
+        dense = np.zeros((n, n))
+        np.add.at(dense, (rows, cols), values)
+
+        v = np.arange(1, n + 1, dtype=np.float32)
+        assert pypgo.conjugate_mv(laplacian, v) == pytest.approx(0.5 * v @ dense @ v, rel=1e-6)
+
+        # a vector of another length used to be read out of bounds (or truncated)
+        for bad in (v[:-1], np.concatenate([v, v[:1]]), np.reshape(v, (2, 3))):
+            with pytest.raises(ValueError, match="6"):
+                pypgo.conjugate_mv(laplacian, bad)
+
+        # v^T M v needs a square matrix; the gradient matrix is 18 x 15
+        with pytest.raises(ValueError, match="square"):
+            pypgo.conjugate_mv(gradient, np.zeros(15, dtype=np.float32))
+    finally:
+        pypgo.destroy_sparse_matrix(gradient)
+        pypgo.destroy_sparse_matrix(laplacian)
+        pypgo.destroy_tetmeshgeo(tetmesh)

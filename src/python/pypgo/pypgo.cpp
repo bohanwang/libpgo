@@ -224,6 +224,15 @@ void pypgo_init(py::module &m)
     "conjugate_mv", [](const SparseMatrix &m, pyArrayFloat v) -> double {
       pgoSparseMatrixStructHandle mat = requireHandle(m.handle, "SparseMatrix");
       py::buffer_info binfo = v.request();
+
+      // The C API reads one entry per matrix row.
+      const int64_t numRows = pgo_sparse_matrix_get_num_rows(mat);
+      const int64_t numCols = pgo_sparse_matrix_get_num_cols(mat);
+      if (numRows != numCols)
+        throw py::value_error("conjugate_mv needs a square matrix; this one is " + std::to_string(numRows) + " x " + std::to_string(numCols));
+      if (binfo.ndim != (py::ssize_t)1 || binfo.size != (py::ssize_t)numRows)
+        throw py::value_error("Expected a flat vector of length " + std::to_string(numRows));
+
       Eigen::VectorXd vd = (Eigen::Map<Eigen::VectorXf>((float *)binfo.ptr, binfo.size)).cast<double>();
 
       double ret = pgo_conjugate_mv(mat, vd.data());

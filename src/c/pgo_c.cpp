@@ -50,6 +50,7 @@
 #include <cmath>
 #include <filesystem>
 #include <iterator>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -340,6 +341,22 @@ int64_t pgo_sparse_matrix_get_num_entries(pgoSparseMatrixStructHandle m)
   return mat->nonZeros();
 }
 
+int64_t pgo_sparse_matrix_get_num_rows(pgoSparseMatrixStructHandle m)
+{
+  namespace ES = pgo::EigenSupport;
+  ES::SpMatD *mat = reinterpret_cast<ES::SpMatD *>(m);
+
+  return mat->rows();
+}
+
+int64_t pgo_sparse_matrix_get_num_cols(pgoSparseMatrixStructHandle m)
+{
+  namespace ES = pgo::EigenSupport;
+  ES::SpMatD *mat = reinterpret_cast<ES::SpMatD *>(m);
+
+  return mat->cols();
+}
+
 void pgo_sparse_matrix_get_row_indices(pgoSparseMatrixStructHandle m, int *rows)
 {
   namespace ES = pgo::EigenSupport;
@@ -490,6 +507,10 @@ double pgo_conjugate_mv(pgoSparseMatrixStructHandle m, double *v)
 {
   namespace ES = pgo::EigenSupport;
   ES::SpMatD *M = reinterpret_cast<ES::SpMatD *>(m);
+  // v^T M v is only defined for a square M
+  if (M->rows() != M->cols())
+    return std::numeric_limits<double>::quiet_NaN();
+
   ES::Mp<ES::VXd> vmap(v, M->rows());
 
   return vmap.dot(*M * vmap) * 0.5;

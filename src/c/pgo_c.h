@@ -43,6 +43,8 @@ LIBPGO_C_EXPORT void pgo_tetmesh_get_vertices(pgoTetMeshStructHandle m, double *
 LIBPGO_C_EXPORT void pgo_tetmesh_get_elements(pgoTetMeshStructHandle m, int *elements);
 
 LIBPGO_C_EXPORT int64_t pgo_sparse_matrix_get_num_entries(pgoSparseMatrixStructHandle m);
+LIBPGO_C_EXPORT int64_t pgo_sparse_matrix_get_num_rows(pgoSparseMatrixStructHandle m);
+LIBPGO_C_EXPORT int64_t pgo_sparse_matrix_get_num_cols(pgoSparseMatrixStructHandle m);
 LIBPGO_C_EXPORT void pgo_sparse_matrix_get_row_indices(pgoSparseMatrixStructHandle m, int *rows);
 LIBPGO_C_EXPORT void pgo_sparse_matrix_get_col_indices(pgoSparseMatrixStructHandle m, int *cols);
 LIBPGO_C_EXPORT void pgo_sparse_matrix_get_values(pgoSparseMatrixStructHandle m, double *values);
@@ -61,6 +63,7 @@ LIBPGO_C_EXPORT void pgo_smooth_rs_energy_grad(pgoSmoothRSEnergyStructHandle ene
 LIBPGO_C_EXPORT int64_t pgo_smooth_rs_energy_hess_num_entries(pgoSmoothRSEnergyStructHandle energy);
 LIBPGO_C_EXPORT void pgo_smooth_rs_energy_hess(pgoSmoothRSEnergyStructHandle energy, double *x, int *rows, int *cols, double *values);
 
+// 0.5 v^T M v; v has M's number of rows; returns NaN if M is not square
 LIBPGO_C_EXPORT double pgo_conjugate_mv(pgoSparseMatrixStructHandle m, double *v);
 LIBPGO_C_EXPORT void pgo_sp_mv(pgoSparseMatrixStructHandle m, double *v, double *vout);
 

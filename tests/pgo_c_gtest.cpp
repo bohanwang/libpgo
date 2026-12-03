@@ -429,3 +429,31 @@ TEST(PgoCTest, RunSimFromConfigRejectsAnUnknownSimType)
   EXPECT_EQ(pgo_run_sim_from_config(configPath.string().c_str()), 1);
   EXPECT_FALSE(fs::exists(tempDir.path() / "out"));
 }
+
+TEST(PgoCTest, SparseMatricesReportTheirSizeForConjugateMv)
+{
+  pgo_init();
+
+  // two tets sharing a face
+  double vertices[] = { 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1 };
+  int tets[] = { 0, 1, 2, 3, 1, 2, 3, 4 };
+  auto tetmesh = pgo_create_tetmeshgeo(5, vertices, 2, tets);
+  ASSERT_NE(tetmesh, nullptr);
+
+  auto laplacian = pgo_create_tet_laplacian_matrix(tetmesh, 1, 3, 0);
+  EXPECT_EQ(pgo_sparse_matrix_get_num_rows(laplacian), 6);
+  EXPECT_EQ(pgo_sparse_matrix_get_num_cols(laplacian), 6);
+  std::vector<double> v = { 1, 2, 3, 4, 5, 6 };
+  EXPECT_TRUE(std::isfinite(pgo_conjugate_mv(laplacian, v.data())));
+
+  // v^T M v is undefined for the 18 x 15 gradient matrix
+  auto gradient = pgo_create_tet_gradient_matrix(tetmesh);
+  EXPECT_EQ(pgo_sparse_matrix_get_num_rows(gradient), 18);
+  EXPECT_EQ(pgo_sparse_matrix_get_num_cols(gradient), 15);
+  std::vector<double> u(18, 1.0);
+  EXPECT_TRUE(std::isnan(pgo_conjugate_mv(gradient, u.data())));
+
+  pgo_destroy_sparse_matrix(gradient);
+  pgo_destroy_sparse_matrix(laplacian);
+  pgo_destroy_tetmeshgeo(tetmesh);
+}
