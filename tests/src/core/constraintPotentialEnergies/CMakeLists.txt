@@ -2,3 +2,8 @@ add_executable(multiVertexPulling_gtest multiVertexPulling_gtest.cpp)
 target_link_libraries(multiVertexPulling_gtest PRIVATE GTest::gtest_main constraintPotentialEnergies)
 set_property(TARGET multiVertexPulling_gtest PROPERTY FOLDER "tests/gtest")
 gtest_discover_tests(multiVertexPulling_gtest)
+
+add_executable(multiVertexPullingPOrder_gtest multiVertexPullingPOrder_gtest.cpp)
+target_link_libraries(multiVertexPullingPOrder_gtest PRIVATE GTest::gtest_main constraintPotentialEnergies)
+set_property(TARGET multiVertexPullingPOrder_gtest PROPERTY FOLDER "tests/gtest")
+gtest_discover_tests(multiVertexPullingPOrder_gtest)

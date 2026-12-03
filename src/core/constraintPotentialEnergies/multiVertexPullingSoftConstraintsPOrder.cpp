@@ -7,27 +7,33 @@ copyright to USC, MIT
 #include "pgoLogging.h"
 
 #include <tbb/parallel_for.h>
-#include <tbb/enumerable_thread_specific.h>
-#include <tbb/spin_mutex.h>
 
-#include <numeric>
+#include <algorithm>
+#include <cmath>
+#include <cstring>
 #include <iostream>
+#include <numeric>
 
 namespace pgo::ConstraintPotentialEnergies
 {
 struct MultipleVertexPullingSoftConstraintsPOrderBuf
 {
-  MultipleVertexPullingSoftConstraintsPOrderBuf(int numLocks):
-    energyTLS(0.0), locks(numLocks) {}
-
-  tbb::enumerable_thread_specific<double> energyTLS;
-  std::vector<tbb::spin_mutex> locks;
+  // The entries sorted by vertex; the entries of group g are
+  // entriesByVertex[vertexGroupStart[g] .. vertexGroupStart[g + 1]).
+  std::vector<int> entriesByVertex;
+  std::vector<int> vertexGroupStart;
 };
 }  // namespace pgo::ConstraintPotentialEnergies
 
 using namespace pgo::ConstraintPotentialEnergies;
 
 namespace ES = pgo::EigenSupport;
+
+namespace
+{
+// Entries with a smaller coefficient are off in the energy and all of its derivatives.
+constexpr double inactiveCoeff = 1e-10;
+}  // namespace
 
 MultipleVertexPullingSoftConstraintsPOrder::MultipleVertexPullingSoftConstraintsPOrder(const ES::SpMatD &Koff, const EigenSupport::VXd &restPositionsAll,
   int numPoints, const double *constraintCoeffs, const double *constraintTargetPositions, const double *constraintNormals, const int *idx,
@@ -64,7 +70,18 @@ MultipleVertexPullingSoftConstraintsPOrder::MultipleVertexPullingSoftConstraints
   }
   hessianConstant = Koff;
 
-  buf = std::make_shared<MultipleVertexPullingSoftConstraintsPOrderBuf>(int(Koff.rows()));
+  // Group the entries by vertex, so that the gradient and the Hessian sum
+  // the entries of a vertex in a fixed order and without concurrent writes.
+  buf = std::make_shared<MultipleVertexPullingSoftConstraintsPOrderBuf>();
+  buf->entriesByVertex.resize(numPoints);
+  std::iota(buf->entriesByVertex.begin(), buf->entriesByVertex.end(), 0);
+  std::stable_sort(buf->entriesByVertex.begin(), buf->entriesByVertex.end(),
+    [this](int a, int b) { return vertexIndices[a] < vertexIndices[b]; });
+  for (int k = 0; k < numPoints; k++) {
+    if (k == 0 || vertexIndices[buf->entriesByVertex[k]] != vertexIndices[buf->entriesByVertex[k - 1]])
+      buf->vertexGroupStart.push_back(k);
+  }
+  buf->vertexGroupStart.push_back(numPoints);
 
   if (std::abs(pvalue - 2) < 1e-10) {
     isL2 = true;
@@ -74,16 +91,18 @@ MultipleVertexPullingSoftConstraintsPOrder::MultipleVertexPullingSoftConstraints
   }
 }
 
+// Entry ci measures the distance r = |(p - p0) . n| to the target plane with
+// useNormal, and r = |p - p0| otherwise, and its energy is 0.5 * c * r^p.
+// With z = r^2 and g = (1/2) dz/dp (g = ((p - p0) . n) n or g = p - p0),
+//   dE/dp   = c * (p/2) z^(p/2 - 1) g,
+//   d2E/dp2 = c * ((p/2)(p/2 - 1) z^(p/2 - 2) 2 g g^T + (p/2) z^(p/2 - 1) dg/dp),
+// where dg/dp = n n^T or I.
+
 double MultipleVertexPullingSoftConstraintsPOrder::func(ES::ConstRefVecXd u) const
 {
-  for (auto &val : buf->energyTLS) {
-    val = 0.0;
-  }
-
+  double energyAll = 0;
   for (int ci = 0; ci < (int)coeffs.size(); ci++) {
-    // tbb::parallel_for(    0, (int)coeffs.size(), [&](int ci) {
-    if (std::abs(coeffs[ci]) < 1e-10)
-      // return;
+    if (std::abs(coeffs[ci]) < inactiveCoeff)
       continue;
 
     int vid = vertexIndices[ci];
@@ -97,8 +116,6 @@ double MultipleVertexPullingSoftConstraintsPOrder::func(ES::ConstRefVecXd u) con
       p = u.segment<3>(vid * 3);
     }
 
-    double &energyLocal = buf->energyTLS.local();
-
     double proj = 0;
     if (useNormal) {
       proj = (p - p0).dot(n);
@@ -108,80 +125,60 @@ double MultipleVertexPullingSoftConstraintsPOrder::func(ES::ConstRefVecXd u) con
     }
 
     if (isL2) {
-      energyLocal += proj * proj * 0.5 * coeffs[ci];
+      energyAll += proj * proj * 0.5 * coeffs[ci];
     }
     else {
-      energyLocal += std::pow(proj, pvalue) * 0.5 * coeffs[ci];
+      energyAll += std::pow(std::abs(proj), pvalue) * 0.5 * coeffs[ci];
     }
-  }  // ,    tbb::static_partitioner());
+  }
 
-  double energyAll = std::accumulate(buf->energyTLS.begin(), buf->energyTLS.end(), 0.0) * coeffAll;
-
-  return energyAll;
+  return energyAll * coeffAll;
 }
 
 void MultipleVertexPullingSoftConstraintsPOrder::gradient(ES::ConstRefVecXd u, ES::RefVecXd grad) const
 {
   grad.setZero();
 
-  tbb::parallel_for(
-    0, (int)coeffs.size(), [&](int ci) {
-      if (std::abs(coeffs[ci]) < 1e-10)
-        return;
+  auto entryGradient = [&](int ci) -> ES::V3d {
+    if (std::abs(coeffs[ci]) < inactiveCoeff)
+      return ES::V3d::Zero();
 
-      int vid = vertexIndices[ci];
-      ES::V3d n = normals.segment<3>(ci * 3);
-      ES::V3d p0 = tgtp.segment<3>(ci * 3);
-      ES::V3d p;
-      if (isDisp) {
-        p = u.segment<3>(vid * 3) + restpAll.segment<3>(vid * 3);
+    int vid = vertexIndices[ci];
+    ES::V3d n = normals.segment<3>(ci * 3);
+    ES::V3d p0 = tgtp.segment<3>(ci * 3);
+    ES::V3d p;
+    if (isDisp) {
+      p = u.segment<3>(vid * 3) + restpAll.segment<3>(vid * 3);
+    }
+    else {
+      p = u.segment<3>(vid * 3);
+    }
+    ES::V3d diff = p - p0;
+    ES::V3d g = useNormal ? ES::V3d(diff.dot(n) * n) : diff;
+    if (isL2)
+      return g * coeffs[ci];
+
+    double proj2 = useNormal ? diff.dot(n) * diff.dot(n) : diff.squaredNorm();
+    double halfPower = pvalue * 0.5;
+    if (halfPower - 1 < 0) {
+      if (proj2 < 1e-20) {
+        proj2 = 1e-20;
       }
-      else {
-        p = u.segment<3>(vid * 3);
+    }
+
+    return halfPower * std::pow(proj2, halfPower - 1) * g * coeffs[ci];
+  };
+
+  const std::vector<int> &entries = buf->entriesByVertex, &groupStart = buf->vertexGroupStart;
+  tbb::parallel_for(tbb::blocked_range<size_t>(0, groupStart.size() - 1),
+    [&](const tbb::blocked_range<size_t> &r) {
+      for (size_t gi = r.begin(); gi != r.end(); ++gi) {
+        ES::V3d sum = ES::V3d::Zero();
+        for (int k = groupStart[gi]; k < groupStart[gi + 1]; ++k)
+          sum += entryGradient(entries[k]);
+        grad.segment<3>(vertexIndices[entries[groupStart[gi]]] * 3) = sum;
       }
-      ES::V3d diff = p - p0;
-      ES::V3d gradLocal;
-      if (isL2) {
-        if (useNormal) {
-          ES::M3d nnT = n * n.transpose();
-          gradLocal = nnT * diff * coeffs[ci];
-        }
-        else {
-          gradLocal = diff * coeffs[ci];
-        }
-      }
-      else {
-        double proj = 0;
-        if (useNormal) {
-          proj = (p - p0).dot(n);
-        }
-        else {
-          proj = (p - p0).norm();
-        }
-
-        double halfPower = pvalue * 0.5;
-        double proj2 = proj * proj;
-
-        if (halfPower - 1 < 0) {
-          if (proj2 < 1e-20) {
-            proj2 = 1e-20;
-          }
-        }
-
-        // ||p - p0||^r
-        // d ((p - p0)^2)^(r/2)
-        // = (r/2) * ((p - p0)^2)^(r / 2 - 1) * d (p - p0)^2 / dp
-        // = (r/2) * ((p - p0)^2)^(r / 2 - 1) * 2(p - p0)
-        gradLocal = halfPower * std::pow(proj2, halfPower - 1) * diff * coeffs[ci];
-      }
-
-      buf->locks[vid].lock();
-
-      grad.segment<3>(vid * 3) += gradLocal;
-
-      buf->locks[vid].unlock();
-    },
-    tbb::static_partitioner());
+    });
 
   grad *= coeffAll;
 }
@@ -190,79 +187,57 @@ void MultipleVertexPullingSoftConstraintsPOrder::hessian(ES::ConstRefVecXd u, ES
 {
   memset(hess.valuePtr(), 0, sizeof(double) * hess.nonZeros());
 
-  tbb::parallel_for(
-    0, (int)coeffs.size(), [&](int ci) {
-      if (std::abs(coeffs[ci]) < 1e-9)
-        return;
+  auto entryHessian = [&](int ci) -> ES::M3d {
+    if (std::abs(coeffs[ci]) < inactiveCoeff)
+      return ES::M3d::Zero();
 
-      int vid = vertexIndices[ci];
-      ES::V3d n = normals.segment<3>(ci * 3);
-      ES::V3d p0 = tgtp.segment<3>(ci * 3);
-      ES::V3d p;
-      if (isDisp) {
-        p = u.segment<3>(vid * 3) + restpAll.segment<3>(vid * 3);
+    int vid = vertexIndices[ci];
+    ES::V3d n = normals.segment<3>(ci * 3);
+    ES::V3d p0 = tgtp.segment<3>(ci * 3);
+    ES::V3d p;
+    if (isDisp) {
+      p = u.segment<3>(vid * 3) + restpAll.segment<3>(vid * 3);
+    }
+    else {
+      p = u.segment<3>(vid * 3);
+    }
+
+    ES::V3d diff = p - p0;
+    ES::M3d dgdp = useNormal ? ES::M3d(ES::tensorProduct(n, n)) : ES::M3d(ES::M3d::Identity());
+    if (isL2)
+      return dgdp * coeffs[ci];
+
+    ES::V3d g = useNormal ? ES::V3d(diff.dot(n) * n) : diff;
+    double proj2 = useNormal ? diff.dot(n) * diff.dot(n) : diff.squaredNorm();
+    double halfPower = pvalue * 0.5;
+    if (halfPower - 1 < 0) {
+      if (proj2 < 1e-20) {
+        proj2 = 1e-20;
       }
-      else {
-        p = u.segment<3>(vid * 3);
-      }
+    }
 
-      ES::V3d diff = p - p0;
-      ES::M3d hessianLocal;
-      if (isL2) {
-        if (useNormal == 0) {
-          hessianLocal = ES::M3d::Identity() * coeffs[ci];
-        }
-        else {
-          hessianLocal = ES::tensorProduct(n, n) * coeffs[ci];
-        }
-      }
-      else {
-        double proj = 0;
-        if (useNormal) {
-          proj = (p - p0).dot(n);
-        }
-        else {
-          proj = (p - p0).norm();
-        }
+    ES::M3d hessianLocal = halfPower * (halfPower - 1) * std::pow(proj2, halfPower - 2) * g * g.transpose() * 2;
+    hessianLocal += halfPower * std::pow(proj2, halfPower - 1) * dgdp;
+    return hessianLocal * coeffs[ci];
+  };
 
-        double halfPower = pvalue * 0.5;
-        double proj2 = proj * proj;
+  const std::vector<int> &entries = buf->entriesByVertex, &groupStart = buf->vertexGroupStart;
+  tbb::parallel_for(tbb::blocked_range<size_t>(0, groupStart.size() - 1),
+    [&](const tbb::blocked_range<size_t> &r) {
+      for (size_t gi = r.begin(); gi != r.end(); ++gi) {
+        ES::M3d sum = ES::M3d::Zero();
+        for (int k = groupStart[gi]; k < groupStart[gi + 1]; ++k)
+          sum += entryHessian(entries[k]);
 
-        if (halfPower - 1 < 0) {
-          if (proj2 < 1e-20) {
-            proj2 = 1e-20;
+        const ES::M3i &offsets = hessianIndices[entries[groupStart[gi]]];
+        for (int dofi = 0; dofi < 3; dofi++) {
+          for (int dofj = 0; dofj < 3; dofj++) {
+            hess.valuePtr()[offsets(dofi, dofj)] = sum(dofi, dofj);
           }
         }
-
-        // ||p - p0||^r
-        // d ((p - p0)^2)^(r/2)
-        // = (r/2) * ((p - p0)^2)^(r / 2 - 1) * d (p - p0)^2 / dp
-        // = (r/2) * ((p - p0)^2)^(r / 2 - 1) * 2(p - p0)
-        // = (r/2) * z^(r/2 - 1) * dz/dp
-        // dd =
-        // = (r/2) * (r/2 - 1) * z^(r/2 - 2) * dz/dp * dzdp + (r/2) * z^(r/2 - 1) * d2z/dp2
-        hessianLocal = halfPower * (halfPower - 1) * std::pow(proj2, halfPower - 2) * diff * diff.transpose() * 2;
-        hessianLocal += halfPower * std::pow(proj2, halfPower - 1) * ES::M3d::Identity();
-        hessianLocal *= coeffs[ci];
       }
+    });
 
-      for (int dofi = 0; dofi < 3; dofi++) {
-        for (int dofj = 0; dofj < 3; dofj++) {
-          int localRow = dofi;
-          int localCol = dofj;
-          int offset = hessianIndices[ci](localRow, localCol);
-
-          buf->locks[vid].lock();
-
-          hess.valuePtr()[offset] += hessianLocal(dofi, dofj);
-
-          buf->locks[vid].unlock();
-        }
-      }
-    },
-    tbb::static_partitioner());
-
-  // cblas_dscal((int)hess.nonZeros(), coeffAll, hess.valuePtr(), 1);
   (ES::Mp<ES::VXd>(hess.valuePtr(), hess.nonZeros())) *= coeffAll;
 }
 
