@@ -70,7 +70,7 @@ Rendered from the `retNNNN.obj` frames each config writes (about 100 evenly spac
 | `box-with-sphere-xlite` | ![box-with-sphere-xlite](box-with-sphere-xlite/box-with-sphere-xlite.gif) |
 | `box-with-sphere-xlite` (`box-with-sphere-xlite-surface.json`) | ![box-with-sphere-xlite-surface](box-with-sphere-xlite/box-with-sphere-xlite-surface.gif) |
 
-The full `box-with-sphere` case has no preview yet: a full run is very long (see [its notes](#box-with-sphere)).
+The full `box-with-sphere` case has no preview: a full run would take weeks (see [its notes](#box-with-sphere)).
 
 ## Case Guide
 
@@ -135,7 +135,7 @@ Full-resolution two-component example generated from the box-plus-sphere input s
 - files: `box-with-sphere.obj`, `box-with-sphere.veg`, `box-with-sphere-surface.obj`, `box-with-sphere.json`, `anim.json`
 - mesher params: `resolution=50`, `E=1000000`, `nu=0.45`, `density=1000`
 - contact: `contact-stiffness = 1000`, as in the other cubic cases
-- runtime note: contact starts around step 216, and each contact step then takes minutes, so the full 2000-step run is very long; it also writes about 4 MB of `deformNNNN.u` state per step (about 8 GB in total)
+- runtime note: contact starts around step 216. Each contact step then needs 70 to 390 Newton iterations, with line-search steps down to about 1e-4, and takes 3 to 17 minutes on 16 cores (`base` preset), so the full 2000-step run would take weeks; it also writes about 4 MB of `deformNNNN.u` state per step (about 8 GB in total)
 - observed mesh size: `57366` vertices, `51845` elements
 - run: `build/base_no_mkl/bin/runSim examples/cubic/box-with-sphere/box-with-sphere.json`
 - animation: `build/base_no_mkl/bin/convertAnimation examples/cubic/box-with-sphere/anim.json`
