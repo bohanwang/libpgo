@@ -70,8 +70,6 @@ Rendered from the `retNNNN.obj` frames each config writes (about 100 evenly spac
 | `box-with-sphere-xlite` | ![box-with-sphere-xlite](box-with-sphere-xlite/box-with-sphere-xlite.gif) |
 | `box-with-sphere-xlite` (`box-with-sphere-xlite-surface.json`) | ![box-with-sphere-xlite-surface](box-with-sphere-xlite/box-with-sphere-xlite-surface.gif) |
 
-The full `box-with-sphere` case has no preview: a full run would take weeks (see [its notes](#box-with-sphere)).
-
 ## Case Guide
 
 ### `box`
@@ -129,21 +127,9 @@ Larger dynamic drop example with a longer recorded animation range. Use this whe
 - run: `build/base_no_mkl/bin/runSim examples/cubic/dragon-dyn/dragon.json`
 - animation: `build/base_no_mkl/bin/convertAnimation examples/cubic/dragon-dyn/anim.json`
 
-### `box-with-sphere`
-
-Full-resolution two-component example generated from the box-plus-sphere input surface. This is the heavier reference case for the contact-rich setup.
-
-- files: `box-with-sphere.obj`, `box-with-sphere.veg`, `box-with-sphere-surface.obj`, `box-with-sphere.json`, `anim.json`
-- mesher params: `resolution=50`, `E=1000000`, `nu=0.45`, `density=1000`
-- contact: `contact-stiffness = 1000`, as in the other cubic cases
-- runtime note: contact starts around step 216. Each contact step then needs 70 to 390 Newton iterations, with line-search steps down to about 1e-4, and takes 3 to 17 minutes on 16 cores (`base` preset), so the full 2000-step run would take weeks; it also writes about 4 MB of `deformNNNN.u` state per step (about 8 GB in total)
-- observed mesh size: `57366` vertices, `51845` elements
-- run: `build/base_no_mkl/bin/runSim examples/cubic/box-with-sphere/box-with-sphere.json`
-- animation: `build/base_no_mkl/bin/convertAnimation examples/cubic/box-with-sphere/anim.json`
-
 ### `box-with-sphere-xlite`
 
-Ultra-lightweight version of the same two-component setup. This is the best case for fast iteration, debugging, and validating the contact/simulation pipeline without paying the full mesh cost of `box-with-sphere`.
+Cubic version of the two-component `box-with-sphere` setup (a slab and a sphere dropped onto `bottom.1.obj`) on a coarse lattice. It is the case for fast iteration, debugging, and validating the contact/simulation pipeline. A full-resolution cubic version (`resolution=50`, 57366 vertices) is not included: with friction its contact steps took 70 to 390 Newton iterations each, so a full run would take weeks; the tetrahedral `examples/box-with-sphere` runs the scene at full resolution.
 
 - files: `box-with-sphere.obj`, `box-with-sphere-xlite.veg`, `box-with-sphere-xlite-surface.obj`, `box-with-sphere-xlite.json`, `box-with-sphere-xlite-surface.json`, `anim-xlite.json`
 - mesher params: `resolution=5`, `E=1000000`, `nu=0.45`, `density=1000`
@@ -152,7 +138,6 @@ Ultra-lightweight version of the same two-component setup. This is the best case
 - observed mesh size: `174` vertices, `80` elements
 - run: `build/base_no_mkl/bin/runSim examples/cubic/box-with-sphere-xlite/box-with-sphere-xlite.json`
 - animation: `build/base_no_mkl/bin/convertAnimation examples/cubic/box-with-sphere-xlite/anim-xlite.json`
-- note: the committed `box-with-sphere` preview GIF currently corresponds to this lightweight case
 
 ## Regenerating the Cubic Mesh Assets
 
@@ -226,19 +211,6 @@ build/base_no_mkl/bin/cubicMesher \
   --density 1000
 ```
 
-### `box-with-sphere`
-
-```bash
-build/base_no_mkl/bin/cubicMesher \
-  --input-mesh examples/cubic/box-with-sphere/box-with-sphere.obj \
-  --resolution 50 \
-  --output-mesh examples/cubic/box-with-sphere/box-with-sphere.veg \
-  --output-surface examples/cubic/box-with-sphere/box-with-sphere-surface.obj \
-  --E 1000000 \
-  --nu 0.45 \
-  --density 1000
-```
-
 ### `box-with-sphere-xlite`
 
 ```bash
@@ -260,7 +232,7 @@ After `runSim` dumps the OBJ sequence, use the per-case animation config to conv
 build/base_no_mkl/bin/convertAnimation examples/cubic/<case>/anim.json
 ```
 
-For the lightweight box-with-sphere case, use:
+For `box-with-sphere-xlite`, whose animation config is `anim-xlite.json`, use:
 
 ```bash
 build/base_no_mkl/bin/convertAnimation examples/cubic/box-with-sphere-xlite/anim-xlite.json
