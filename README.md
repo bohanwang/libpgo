@@ -142,7 +142,7 @@ We provide three python scripts to test the installation.
         python src/python/pypgo/pgo_run_sim.py examples/box/box.json
     ```
 
-    The output folder is resolved relative to the config file, so the box example writes a `retNNNN.obj` surface to `examples/box/ret-box/` every `dump-interval` steps. (`runSim` on the same config also writes a `deformNNNN.u` state file for every step.) The `box`, `box-hang` and `box-squash` examples finish in minutes; `bunny`, `dragon-dyn` and `box-with-sphere` take hours.
+    The output folder is resolved relative to the config file, so the box example writes a `retNNNN.obj` surface to `examples/box/ret-box/` every `dump-interval` steps. (`runSim` on the same config also writes a `deformNNNN.u` state file for every step.) The `box`, `box-hang` and `box-squash` examples finish in minutes. The others take much longer: with `runSim` on 16 cores (`base` preset), `bunny` took about 42 minutes, and `dragon-dyn` needs 1 to 1.5 minutes per step once the dragon reaches the ground, an estimated 3 days for its 4000 steps.
 
     All simulation tools use implicit backward Euler (BE) time integration. `src/tools/runSim/runSim.cpp` also contains a TR-BDF2 integrator (it does not support friction), commented out, that can be swapped in. The box example should look like the first animation under [Examples](#examples).
 
@@ -166,19 +166,19 @@ We provide three python scripts to test the installation.
 
 ## Examples
 
-Each example folder under `examples/` holds a config and its meshes; most also hold an `anim.json` for the Alembic conversion. The animations below were rendered from the `retNNNN.obj` frames these configs produce (about 100 evenly spaced frames per example, played at 15 frames per second). Red dots mark held vertices; blue dots mark the vertices pulled to a moving target.
+Each example folder under `examples/` holds a config and its meshes; most also hold an `anim.json` for the Alembic conversion. The animations below were rendered from the `retNNNN.obj` frames these configs produce (about 100 evenly spaced frames per example, played at 15 frames per second). Red dots mark held vertices; blue dots mark the vertices pulled to a moving target. Where the ground block `examples/bottom.obj` is in view, grid lines show the shallow bowl in its top face.
 
 <table>
   <tr><th colspan="3">Tetrahedral meshes: <code>runSim</code> and <code>pgo_run_sim.py</code></th></tr>
   <tr>
-    <td align="center" width="33%"><img src="./examples/box/box.gif" width="260" alt="box"><br><code>box</code><br><sub>A soft cube falls onto the ground, bounces and comes to rest.</sub></td>
+    <td align="center" width="33%"><img src="./examples/box/box.gif" width="260" alt="box"><br><code>box</code><br><sub>A soft cube falls into the shallow bowl in the ground block, bounces and comes to rest.</sub></td>
     <td align="center" width="33%"><img src="./examples/box-hang/box-hang.gif" width="260" alt="box-hang"><br><code>box-hang</code><br><sub>A cube held at one corner (red) swings under gravity.</sub></td>
     <td align="center" width="33%"><img src="./examples/box-squash/box-squash.gif" width="260" alt="box-squash"><br><code>box-squash</code><br><sub>One face is held (red) and the opposite face (blue) is pulled 2.55 along &minus;z, five box depths.</sub></td>
   </tr>
   <tr>
     <td align="center" width="33%"><img src="./examples/box-with-sphere/box-with-sphere.gif" width="260" alt="box-with-sphere"><br><code>box-with-sphere</code><br><sub>A soft slab and a sphere drop onto a block.<br><i>Recorded with an earlier version.</i></sub></td>
     <td align="center" width="33%"><img src="./examples/bunny/bunny.gif" width="260" alt="bunny"><br><code>bunny</code><br><sub>A bunny drops onto a block.</sub></td>
-    <td align="center" width="33%"><img src="./examples/dragon-dyn/dragon-dyn.gif" width="260" alt="dragon-dyn"><br><code>dragon-dyn</code><br><sub>A dragon drops onto the ground.<br><i>Recorded with an earlier version.</i></sub></td>
+    <td align="center" width="33%"><img src="./examples/dragon-dyn/dragon-dyn.gif" width="260" alt="dragon-dyn"><br><code>dragon-dyn</code><br><sub>A dragon drops into the bowl in the ground block and, with no friction or damping, slides back and forth across it.<br><i>Recorded with an earlier version.</i></sub></td>
   </tr>
   <tr>
     <td align="center" width="33%"><img src="./examples/dragon/dragon-rest.png" width="260" alt="dragon"><br><code>dragon</code><br><sub>Static solve: the rest shape, with the held vertices in red.</sub></td>
@@ -197,7 +197,7 @@ Each example folder under `examples/` holds a config and its meshes; most also h
     <td align="center" width="33%"><img src="./examples/cubic/bunny/bunny.gif" width="260" alt="cubic/bunny"><br><code>cubic/bunny</code><br><sub>As <code>bunny</code>.</sub></td>
   </tr>
   <tr>
-    <td align="center" width="33%"><img src="./examples/cubic/media/dragon_rec.gif" width="260" alt="cubic/dragon-dyn"><br><code>cubic/dragon-dyn</code><br><sub>As <code>dragon-dyn</code>.<br><i>Recorded with an earlier version.</i></sub></td>
+    <td align="center" width="33%"><img src="./examples/cubic/dragon-dyn/dragon-dyn.gif" width="260" alt="cubic/dragon-dyn"><br><code>cubic/dragon-dyn</code><br><sub>As <code>dragon-dyn</code>, on a cubic mesh.</sub></td>
     <td></td>
     <td></td>
   </tr>

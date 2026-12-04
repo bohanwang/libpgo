@@ -58,7 +58,7 @@ Current config convention:
 
 ## Previews
 
-Rendered from the `retNNNN.obj` frames each config writes (about 100 evenly spaced frames, 15 frames per second). Red dots mark held vertices; blue dots mark the vertices pulled to a moving target.
+Rendered from the `retNNNN.obj` frames each config writes (about 100 evenly spaced frames, 15 frames per second). Red dots mark held vertices; blue dots mark the vertices pulled to a moving target. In the `box` and `dragon-dyn` previews, grid lines show the shallow bowl in the top face of `bottom.obj`.
 
 | Case | Preview |
 | --- | --- |
@@ -66,7 +66,7 @@ Rendered from the `retNNNN.obj` frames each config writes (about 100 evenly spac
 | `box-hang` | ![box-hang](box-hang/box-hang.gif) |
 | `box-squash` | ![box-squash](box-squash/box-squash.gif) |
 | `bunny` | ![bunny](bunny/bunny.gif) |
-| `dragon-dyn` | ![dragon-dyn](media/dragon_rec.gif)<br>Recorded with an earlier version. |
+| `dragon-dyn` | ![dragon-dyn](dragon-dyn/dragon-dyn.gif) |
 | `box-with-sphere-xlite` | ![box-with-sphere-xlite](box-with-sphere-xlite/box-with-sphere-xlite.gif) |
 | `box-with-sphere-xlite` (`box-with-sphere-xlite-surface.json`) | ![box-with-sphere-xlite-surface](box-with-sphere-xlite/box-with-sphere-xlite-surface.gif) |
 
@@ -120,11 +120,12 @@ Medium-size single-body drop test. This case is useful when you want a more inte
 
 ### `dragon-dyn`
 
-Larger dynamic drop example with a longer recorded animation range. Use this when you want a denser mesh and a more demanding dynamic case than `box` or `bunny`.
+Larger dynamic drop example with a longer recorded animation range. Use this when you want a denser mesh and a more demanding dynamic case than `box` or `bunny`. The dragon drops into the bowl in `bottom.obj` and, with no friction or damping, slides back and forth across it.
 
 - files: `dragon.obj`, `dragon.veg`, `dragon-surface.obj`, `dragon.json`, `anim.json`
 - mesher params: `resolution=20`, `E=1000000`, `nu=0.45`, `density=1000`
 - observed mesh size: `10495` vertices, `7503` elements
+- runtime note: the full 4000-step run took about 2.4 hours on 16 cores (`base` preset)
 - run: `build/base_no_mkl/bin/runSim examples/cubic/dragon-dyn/dragon.json`
 - animation: `build/base_no_mkl/bin/convertAnimation examples/cubic/dragon-dyn/anim.json`
 
