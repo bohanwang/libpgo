@@ -15,6 +15,7 @@
 #include "multiVertexPullingSoftConstraints.h"
 #include "pgoLogging.h"
 #include "runSimFEMSetup.h"
+#include "runSimShellMaterial.h"
 #include "runSimVolumeMeshIO.h"
 #include "simulationMesh.h"
 #include "ipc/core/surfaceIPCCore.h"
@@ -158,14 +159,11 @@ void validateZeroInitialDisplacement(const pgo::ConfigFileJSON &jconfig)
 Contact::CIPC::SurfaceIPCCore::Parameters makeShellIPCParams(
   const pgo::ConfigFileJSON &jconfig, const pgo::Mesh::BoundingBox &surfaceBox)
 {
-  constexpr double kShellYoungsModulus = 1000000.0;
-  constexpr double kShellThickness = 3e-3;
-
   Contact::CIPC::SurfaceIPCCore::Parameters ipcParams;
   const bool ipcHeuristic = jconfig.exist("ipc-heuristic") ? jconfig.getValue<bool>("ipc-heuristic", 1) : false;
   if (ipcHeuristic) {
     ipcParams.dhat = surfaceBox.sides().norm() * 1e-3;
-    ipcParams.kappa = kShellYoungsModulus * kShellThickness;
+    ipcParams.kappa = RunSim::shellHeuristicIPCKappa(RunSim::kShellMaterial);
   }
   else {
     if (!jconfig.exist("ipc-dhat"))
@@ -413,20 +411,10 @@ IpcSimulationContext buildShellIpcSimulation(const pgo::ConfigFileJSON &jconfig)
   const int n = simMesh->getNumVertices();
   const int n3 = n * 3;
   const int nele = simMesh->getNumElements();
-  constexpr double kShellYoungsModulus = 1000000.0;
-  constexpr double kShellThickness = 3e-3;
 
   ES::VXd elasticParams(5 * nele);
-  for (int ei = 0; ei < nele; ++ei) {
-    const double E_bend = kShellYoungsModulus;
-    const double nu = 0.4;
-
-    elasticParams[ei * 5 + 0] = kShellYoungsModulus;
-    elasticParams[ei * 5 + 1] = nu;
-    elasticParams[ei * 5 + 2] = E_bend;
-    elasticParams[ei * 5 + 3] = nu;
-    elasticParams[ei * 5 + 4] = kShellThickness;
-  }
+  for (int ei = 0; ei < nele; ++ei)
+    RunSim::fillShellElasticParams(RunSim::kShellMaterial, elasticParams.data() + ei * 5);
 
   ES::VXd simulationRestPosition(n3);
   for (int vi = 0; vi < n; ++vi) {

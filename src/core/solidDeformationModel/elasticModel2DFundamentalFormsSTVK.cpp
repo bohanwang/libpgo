@@ -27,13 +27,35 @@ static inline ES::V4d vecCM(const ES::M2d &X)
   return v;
 }
 
+// Koiter's shell energy with a St. Venant-Kirchhoff law. A thin sheet carries
+// no stress through its thickness, so Young's modulus E and Poisson's ratio nu
+// (param[0], param[1] for the membrane, param[2], param[3] for bending) enter
+// through the plane-stress Lame constants
+//   lambda = E nu / (1 - nu^2),  mu = E / (2 (1 + nu)),
+// which are finite for any nu in (-1, 1).
+static inline double planeStressLambda(double E, double nu)
+{
+  return E * nu / (1 - nu * nu);
+}
+
+// The membrane term is evaluated on M = abar^-1 a - I, which is twice the
+// Green strain abar^-1 (a - abar) / 2. Its density h (lambda / 2 tr(G)^2 +
+// mu tr(G^2)) in the Green strain G is therefore h / 4 times the same
+// expression in M. The bending term is evaluated on abar^-1 (b - bbar) and
+// scaled by h^3 / 12, the plate's bending rigidity D = E h^3 / (12 (1 - nu^2))
+// for cylindrical bending.
+static inline double membraneScale(double h)
+{
+  return h / 4;
+}
+
 double ElasticModel2DFundamentalFormsSTVK::compute_psi_a(const double *param, const double a_[4], const double abar_[4]) const
 {
   double Es = param[0];
   double nu_s = param[1];
   double h = param[4];
 
-  double lameAlpha = Es * nu_s / ((1 + nu_s) * (1 - 2 * nu_s));
+  double lameAlpha = planeStressLambda(Es, nu_s);
   double lameBeta = Es / (2 * (1 + nu_s));
 
   ES::M2d a = ES::Mp<const ES::M2d>(a_);
@@ -44,7 +66,7 @@ double ElasticModel2DFundamentalFormsSTVK::compute_psi_a(const double *param, co
   double trace_M = M.trace();
   double Wc = 0.5 * lameAlpha * (trace_M * trace_M) + lameBeta * (M * M).trace();
 
-  return Wc * h;
+  return Wc * membraneScale(h);
 }
 
 void ElasticModel2DFundamentalFormsSTVK::compute_dpsi_da(const double *param, const double a_[4], const double abar_[4], double da_[4]) const
@@ -53,7 +75,7 @@ void ElasticModel2DFundamentalFormsSTVK::compute_dpsi_da(const double *param, co
   double nu_s = param[1];
   double h = param[4];
 
-  double lameAlpha = Es * nu_s / ((1 + nu_s) * (1 - 2 * nu_s));
+  double lameAlpha = planeStressLambda(Es, nu_s);
   double lameBeta = Es / (2 * (1 + nu_s));
 
   ES::M2d a = ES::Mp<const ES::M2d>(a_);
@@ -65,7 +87,7 @@ void ElasticModel2DFundamentalFormsSTVK::compute_dpsi_da(const double *param, co
   ES::M2d I = ES::M2d::Identity();
   ES::M2d S = (lameAlpha * trace_M * I + 2.0 * lameBeta * M) * a_bar_inv;
 
-  (ES::Mp<ES::M2d>(da_)) = S * h;
+  (ES::Mp<ES::M2d>(da_)) = S * membraneScale(h);
 }
 
 void ElasticModel2DFundamentalFormsSTVK::compute_d2psi_da2(const double *param, const double a_[4], const double abar_[4], double da2_[16]) const
@@ -74,7 +96,7 @@ void ElasticModel2DFundamentalFormsSTVK::compute_d2psi_da2(const double *param, 
   double nu_s = param[1];
   double h = param[4];
 
-  double lameAlpha = Es * nu_s / ((1 + nu_s) * (1 - 2 * nu_s));
+  double lameAlpha = planeStressLambda(Es, nu_s);
   double lameBeta = Es / (2 * (1 + nu_s));
 
   ES::M2d a = ES::Mp<const ES::M2d>(a_);
@@ -101,7 +123,7 @@ void ElasticModel2DFundamentalFormsSTVK::compute_d2psi_da2(const double *param, 
   ES::M4d dMda = KroneckerProduct2(I, a_bar_inv);
   ES::M4d d2Eda2 = dMda.transpose() * d2EdM2 * dMda;
 
-  (ES::Mp<ES::M4d>(da2_)) = d2Eda2 * h;
+  (ES::Mp<ES::M4d>(da2_)) = d2Eda2 * membraneScale(h);
 }
 
 double ElasticModel2DFundamentalFormsSTVK::compute_psi_b(const double *param, const double b_[4], const double abar_[4], const double bbar_[4]) const
@@ -110,7 +132,7 @@ double ElasticModel2DFundamentalFormsSTVK::compute_psi_b(const double *param, co
   double nu_s = param[3];
   double h = param[4];
 
-  double lameAlpha = Es * nu_s / ((1 + nu_s) * (1 - 2 * nu_s));
+  double lameAlpha = planeStressLambda(Es, nu_s);
   double lameBeta = Es / (2 * (1 + nu_s));
 
   ES::M2d b = ES::Mp<const ES::M2d>(b_);
@@ -131,7 +153,7 @@ void ElasticModel2DFundamentalFormsSTVK::compute_dpsi_db(const double *param, co
   double nu_s = param[3];
   double h = param[4];
 
-  double lameAlpha = Es * nu_s / ((1 + nu_s) * (1 - 2 * nu_s));
+  double lameAlpha = planeStressLambda(Es, nu_s);
   double lameBeta = Es / (2 * (1 + nu_s));
 
   ES::M2d b = ES::Mp<const ES::M2d>(b_);
@@ -151,7 +173,7 @@ void ElasticModel2DFundamentalFormsSTVK::compute_d2psi_db2(const double *param, 
   double nu_s = param[3];
   double h = param[4];
 
-  double lameAlpha = Es * nu_s / ((1 + nu_s) * (1 - 2 * nu_s));
+  double lameAlpha = planeStressLambda(Es, nu_s);
   double lameBeta = Es / (2 * (1 + nu_s));
 
   ES::M2d b = ES::Mp<const ES::M2d>(b_);
@@ -181,7 +203,7 @@ void ElasticModel2DFundamentalFormsSTVK::compute_d2psi_dadabar(const double *par
   double nu_s = param[1];
   double h = param[4];
 
-  double lameAlpha = Es * nu_s / ((1 + nu_s) * (1 - 2 * nu_s));
+  double lameAlpha = planeStressLambda(Es, nu_s);
   double lameBeta = Es / (2 * (1 + nu_s));
 
   // vec (ABX) = (X^T ⊗ A) vec(B)
@@ -219,7 +241,7 @@ void ElasticModel2DFundamentalFormsSTVK::compute_d2psi_dadabar(const double *par
     dadabar.col(i) = vecCM(dS_dabar_i);
   }
 
-  (ES::Mp<ES::M4d>(dadabar_)) = dadabar * h;
+  (ES::Mp<ES::M4d>(dadabar_)) = dadabar * membraneScale(h);
 }
 
 void ElasticModel2DFundamentalFormsSTVK::compute_d2psi_db_dabar(const double *param, const double b_[4], const double abar_[4], const double bbar_[4], double dbdabar_[16]) const
@@ -228,7 +250,7 @@ void ElasticModel2DFundamentalFormsSTVK::compute_d2psi_db_dabar(const double *pa
   double nu_s = param[3];
   double h = param[4];
 
-  double lameAlpha = Es * nu_s / ((1 + nu_s) * (1 - 2 * nu_s));
+  double lameAlpha = planeStressLambda(Es, nu_s);
   double lameBeta = Es / (2 * (1 + nu_s));
 
   ES::M2d b = ES::Mp<const ES::M2d>(b_);
@@ -264,7 +286,7 @@ void ElasticModel2DFundamentalFormsSTVK::compute_d2psi_db_dbbar(const double *pa
   double nu_s = param[3];
   double h = param[4];
 
-  double lameAlpha = Es * nu_s / ((1 + nu_s) * (1 - 2 * nu_s));
+  double lameAlpha = planeStressLambda(Es, nu_s);
   double lameBeta = Es / (2 * (1 + nu_s));
 
   ES::M2d b = ES::Mp<const ES::M2d>(b_);
@@ -298,7 +320,7 @@ void ElasticModel2DFundamentalFormsSTVK::compute_d2psi_da_dparam(const double *p
   double nu_s = param[1];
   double h = param[4];
 
-  double lameAlpha = Es * nu_s / ((1 + nu_s) * (1 - 2 * nu_s));
+  double lameAlpha = planeStressLambda(Es, nu_s);
   double lameBeta = Es / (2 * (1 + nu_s));
 
   ES::M2d a = ES::Mp<const ES::M2d>(a_);
@@ -316,15 +338,17 @@ void ElasticModel2DFundamentalFormsSTVK::compute_d2psi_da_dparam(const double *p
   ES::M2d dS_dalpha = (trace_M * I) * a_bar_inv;
   ES::M2d dS_dbeta = (2.0 * M) * a_bar_inv;
 
-  ES::M2d dS_dE = dS_dalpha * (nu_s / ((1 + nu_s) * (1 - 2 * nu_s))) + dS_dbeta * (1.0 / (2 * (1 + nu_s)));
-  ES::M2d dS_dnu = dS_dalpha * (Es * (1 + 2 * nu_s * nu_s) / ((1 + nu_s) * (1 + nu_s) * (1 - 2 * nu_s) * (1 - 2 * nu_s)));
+  // d lambda / dE = nu / (1 - nu^2), d mu / dE = 1 / (2 (1 + nu))
+  ES::M2d dS_dE = dS_dalpha * (nu_s / (1 - nu_s * nu_s)) + dS_dbeta * (1.0 / (2 * (1 + nu_s)));
+  // d lambda / dnu = E (1 + nu^2) / (1 - nu^2)^2, d mu / dnu = -E / (2 (1 + nu)^2)
+  ES::M2d dS_dnu = dS_dalpha * (Es * (1 + nu_s * nu_s) / ((1 - nu_s * nu_s) * (1 - nu_s * nu_s)));
   dS_dnu += dS_dbeta * (-Es / (2 * (1 + nu_s) * (1 + nu_s)));
 
-  d2psi_dadparam_map.col(0) = vecCM(dS_dE) * h;
-  d2psi_dadparam_map.col(1) = vecCM(dS_dnu) * h;
+  d2psi_dadparam_map.col(0) = vecCM(dS_dE) * membraneScale(h);
+  d2psi_dadparam_map.col(1) = vecCM(dS_dnu) * membraneScale(h);
   d2psi_dadparam_map.col(2).setZero();
   d2psi_dadparam_map.col(3).setZero();
-  d2psi_dadparam_map.col(4) = vecCM(S);
+  d2psi_dadparam_map.col(4) = vecCM(S) * membraneScale(1.0);
 }
 
 void ElasticModel2DFundamentalFormsSTVK::compute_d2psi_db_dparam(const double *param, const double b_[4], const double abar_[4], const double bbar_[4], double d2psi_dbdparam[/*4 x numParams*/]) const
@@ -333,7 +357,7 @@ void ElasticModel2DFundamentalFormsSTVK::compute_d2psi_db_dparam(const double *p
   double nu_s = param[3];
   double h = param[4];
 
-  double lameAlpha = Es * nu_s / ((1 + nu_s) * (1 - 2 * nu_s));
+  double lameAlpha = planeStressLambda(Es, nu_s);
   double lameBeta = Es / (2 * (1 + nu_s));
 
   ES::M2d b = ES::Mp<const ES::M2d>(b_);
@@ -352,8 +376,10 @@ void ElasticModel2DFundamentalFormsSTVK::compute_d2psi_db_dparam(const double *p
   ES::M2d dS_dalpha = (trace_M * I) * a_bar_inv;
   ES::M2d dS_dbeta = (2.0 * M) * a_bar_inv;
 
-  ES::M2d dS_dE = dS_dalpha * (nu_s / ((1 + nu_s) * (1 - 2 * nu_s))) + dS_dbeta * (1.0 / (2 * (1 + nu_s)));
-  ES::M2d dS_dnu = dS_dalpha * (Es * (1 + 2 * nu_s * nu_s) / ((1 + nu_s) * (1 + nu_s) * (1 - 2 * nu_s) * (1 - 2 * nu_s)));
+  // d lambda / dE = nu / (1 - nu^2), d mu / dE = 1 / (2 (1 + nu))
+  ES::M2d dS_dE = dS_dalpha * (nu_s / (1 - nu_s * nu_s)) + dS_dbeta * (1.0 / (2 * (1 + nu_s)));
+  // d lambda / dnu = E (1 + nu^2) / (1 - nu^2)^2, d mu / dnu = -E / (2 (1 + nu)^2)
+  ES::M2d dS_dnu = dS_dalpha * (Es * (1 + nu_s * nu_s) / ((1 - nu_s * nu_s) * (1 - nu_s * nu_s)));
   dS_dnu += dS_dbeta * (-Es / (2 * (1 + nu_s) * (1 + nu_s)));
 
   d2psi_dbdparam_map.col(0).setZero();

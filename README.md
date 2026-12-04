@@ -271,6 +271,8 @@ To also write the command-line output to `examples/shell/shell.log`, add `--log`
     build/base_no_mkl/bin/runShellSim examples/shell/shell.json --log
 ```
 
+The shells of `runShellSim` and `runIPCSim` use `koiter-stvk`, Koiter's shell energy with a St. Venant-Kirchhoff law (`ElasticModel2DFundamentalFormsSTVK`, element parameters `[E, nu, E_b, nu_b, h]`): the membrane density is `h (lambda / 2 tr(G)^2 + mu tr(G^2))` in the Green strain `G`, the bending density `h^3 / 12 (lambda / 2 tr(K)^2 + mu tr(K^2))` in the change of curvature `K`, with the plane-stress Lamé constants `lambda = E nu / (1 - nu^2)` and `mu = E / (2 (1 + nu))` of each pair (membrane `E, nu`, bending `E_b, nu_b`; Poisson's ratios in (-1, 1)). So `E` and `nu` are the sheet's Young's modulus and Poisson's ratio: a plate's bending rigidity is `E_b h^3 / (12 (1 - nu_b^2))`. The material is fixed in these tools: `h` = 3 mm, `E` ≈ 4.76 MPa, `E_b` ≈ 1.19 MPa and `nu = nu_b` = 2/3, the values that reproduce the bundled examples (see the release notes).
+
 ### Notes on the simulation tools
 
 These apply to `runSim`, `runShellSim`, `runIPCSim`, and the Python and C entry points that run a config (`pgo_run_sim.py`, `pgo_run_sim_from_config`).

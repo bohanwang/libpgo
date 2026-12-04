@@ -21,6 +21,7 @@
 #include "libiglInterface.h"
 #include "CIPC.h"
 #include "runSimCliLogging.h"
+#include "runSimShellMaterial.h"
 #include "runSimStateIO.h"
 #include "triangleMeshExternalContactHandler.h"
 #include "pointPenetrationEnergy.h"
@@ -168,8 +169,6 @@ try {
   }
 
   Mesh::BoundingBox surfaceBox(surfaceMesh.positions());
-  double E = 1000000;
-  double h = 3e-3;
 
   // initialize fem
   std::shared_ptr<SolidDeformationModel::SimulationMesh> simMesh(SolidDeformationModel::loadShellMesh(surfaceMesh, &matParam));
@@ -188,16 +187,8 @@ try {
   int nele = simMesh->getNumElements();
 
   ES::VXd elasticParams(5 * nele);
-  for (int ei = 0; ei < nele; ei++) {
-    double E_bend = E;
-    double nu = 0.4;
-
-    elasticParams[ei * 5 + 0] = E;
-    elasticParams[ei * 5 + 1] = nu;
-    elasticParams[ei * 5 + 2] = E_bend;
-    elasticParams[ei * 5 + 3] = nu;
-    elasticParams[ei * 5 + 4] = h;
-  }
+  for (int ei = 0; ei < nele; ei++)
+    RunSim::fillShellElasticParams(RunSim::kShellMaterial, elasticParams.data() + ei * 5);
 
   ES::VXd restPosition(n3);
   for (int vi = 0; vi < n; vi++) {
@@ -284,7 +275,8 @@ try {
 
   if (simType == "dynamic") {
     std::shared_ptr<Contact::CIPC::CIPCPotentialEnergy> collisionHandler =
-      std::make_shared<Contact::CIPC::CIPCPotentialEnergy>(surfaceBox.sides().norm() * 1e-3, E * h, true);
+      std::make_shared<Contact::CIPC::CIPCPotentialEnergy>(surfaceBox.sides().norm() * 1e-3,
+        RunSim::shellHeuristicIPCKappa(RunSim::kShellMaterial), true);
     ES::MXd V;
     ES::MXi F;
     Mesh::triMeshGeoToMatrices(surfaceMesh, V, F);

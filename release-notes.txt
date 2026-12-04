@@ -25,6 +25,20 @@
   - convertAnimation's displacement cache is opt-in (`"save-cache": 1`) and rebuilt when its inputs change
   - the principal-stress constraint returns signed principal stresses sorted in descending order
 
+- Shell materials (existing koiter-stvk parameters must be converted)
+  - koiter-stvk (ElasticModel2DFundamentalFormsSTVK) is Koiter's plane-stress shell law: the membrane takes h / 4
+    (not h) on abar^-1 a - I, which is twice the Green strain, and the membrane and bending terms take the
+    plane-stress Lame constants lambda = E nu / (1 - nu^2), mu = E / (2 (1 + nu)) instead of the solid's, so
+    [E, nu, E_b, nu_b, h] are the sheet's own moduli (bending rigidity E_b h^3 / (12 (1 - nu_b^2))) and the
+    Poisson's ratios may lie in (-1, 1) (0.5 divided by zero before). The earlier law made E', nu' act like
+    4 E' / (1 - nu'^2) and nu' / (1 - nu') in plane: at nu' = 0.4 the membrane's Young's modulus was 4.8 times
+    and the plate's bending rigidity 1.8 times what E', nu' describe. Parameters written for it (in code that
+    sets koiter-stvk element parameters) behave as before once converted:
+      E = 4 E' / (1 - nu'^2),  nu = nu' / (1 - nu'),  E_b = E_b' / (1 - nu_b'^2),  nu_b = nu_b' / (1 - nu_b')
+  - runShellSim and runIPCSim, whose shell material is fixed (configs carry no moduli), use the converted values
+    of their former E' = 1 MPa, nu' = 0.4: E = 4.76 MPa, E_b = 1.19 MPa, nu = nu_b = 2/3. `ipc-heuristic` takes
+    h E (1 + 2 nu) / (4 (1 + nu)^2) as the barrier stiffness, 3000 as before. The shell examples behave as before.
+
 - Examples and documentation
   - every example was rerun on the CPU (the longest ones for part of their steps); README.md, examples/cubic/README.md and examples/ipc/README.md are updated to match
   - the IPC shell animation config converts all 1000 frames (sequence-range is [first, last))

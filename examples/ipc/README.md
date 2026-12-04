@@ -100,8 +100,8 @@ Existing shell self-contact IPC example. This is the legacy shell-only setup und
 ![shell](shell/shell.gif)
 
 - files: `shell.obj`, `shell-fixed0.txt`, `shell-ipc.json`, `anim.json`
-- material: `koiter-stvk`
-- IPC params: shell heuristic via `ipc-heuristic: true`
+- material: `koiter-stvk` with the plane-stress law, fixed in `runIPCSim`: thickness 3 mm, membrane `E` ≈ 4.76 MPa, bending `E_b` ≈ 1.19 MPa, Poisson's ratio 2/3 for both (what the example was tuned with as `E = 1 MPa`, `nu = 0.4` before the law took plane-stress constants on the Green strain; see the release notes)
+- IPC params: shell heuristic via `ipc-heuristic: true` (`ipc-dhat` = 1e-3 of the bounding-box diagonal, `ipc-kappa` = `h E (1 + 2 nu) / (4 (1 + nu)^2)` = 3000)
 - run: `build/base_no_mkl/bin/runIPCSim examples/ipc/shell/shell-ipc.json`
 - output: `examples/ipc/shell/ret-shell-ipc/`
 - animation: `build/base_no_mkl/bin/convertAnimation examples/ipc/shell/anim.json`
