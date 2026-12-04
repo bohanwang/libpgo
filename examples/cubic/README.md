@@ -42,13 +42,13 @@ Each case lives under `examples/cubic/<case>/` and usually contains:
 - the generated cubic volumetric mesh: `<case>.veg`
 - the extracted cubic surface mesh from `cubicMesher`: `<case>-surface.obj`
 - the simulation config for `runSim`: `<case>.json`
-- the animation conversion config for `convertAnimation`: `anim.json` or `anim-xlite.json`
+- the animation conversion config for `convertAnimation`: `anim.json`
 - the dumped frame sequence directory written by `runSim`: `ret-cubic-*`, with a `retNNNN.obj` surface every `dump-interval` steps and a `deformNNNN.u` state file for every step
 
-Shared collision geometry used by multiple cases lives directly under `examples/cubic/`:
+The ground blocks the cases fall onto live directly under `examples/cubic/`:
 
-- `bottom.obj`
-- `bottom.1.obj`
+- `bottom.obj` (`box`, `dragon-dyn`)
+- `bottom.1.obj` (`bunny`)
 
 Current config convention:
 
@@ -67,8 +67,6 @@ Rendered from the `retNNNN.obj` frames each config writes (about 100 evenly spac
 | `box-squash` | ![box-squash](box-squash/box-squash.gif) |
 | `bunny` | ![bunny](bunny/bunny.gif) |
 | `dragon-dyn` | ![dragon-dyn](dragon-dyn/dragon-dyn.gif) |
-| `box-with-sphere-xlite` | ![box-with-sphere-xlite](box-with-sphere-xlite/box-with-sphere-xlite.gif) |
-| `box-with-sphere-xlite` (`box-with-sphere-xlite-surface.json`) | ![box-with-sphere-xlite-surface](box-with-sphere-xlite/box-with-sphere-xlite-surface.gif) |
 
 ## Case Guide
 
@@ -126,18 +124,6 @@ Larger dynamic drop example with a longer recorded animation range. Use this whe
 - runtime note: the full 4000-step run took about 2.4 hours on 16 cores (`base` preset)
 - run: `build/base_no_mkl/bin/runSim examples/cubic/dragon-dyn/dragon.json`
 - animation: `build/base_no_mkl/bin/convertAnimation examples/cubic/dragon-dyn/anim.json`
-
-### `box-with-sphere-xlite`
-
-Cubic version of the two-component `box-with-sphere` setup (a slab and a sphere dropped onto `bottom.1.obj`) on a coarse lattice. It is the case for fast iteration, debugging, and validating the contact/simulation pipeline. A full-resolution cubic version (`resolution=50`, 57366 vertices) is not included: with friction its contact steps took 70 to 390 Newton iterations each, so a full run would take weeks; the tetrahedral `examples/box-with-sphere` runs the scene at full resolution.
-
-- files: `box-with-sphere.obj`, `box-with-sphere-xlite.veg`, `box-with-sphere-xlite-surface.obj`, `box-with-sphere-xlite.json`, `box-with-sphere-xlite-surface.json`, `anim-xlite.json`
-- mesher params: `resolution=5`, `E=1000000`, `nu=0.45`, `density=1000`
-- contact: `contact-stiffness = 1e5`
-- variant: `box-with-sphere-xlite-surface.json` is the same setup with the extracted cubic surface `box-with-sphere-xlite-surface.obj` as `surface-mesh`; it writes `ret-cubic-box-with-sphere-xlite-surface/` (run it with `build/base_no_mkl/bin/runSim examples/cubic/box-with-sphere-xlite/box-with-sphere-xlite-surface.json`)
-- observed mesh size: `174` vertices, `80` elements
-- run: `build/base_no_mkl/bin/runSim examples/cubic/box-with-sphere-xlite/box-with-sphere-xlite.json`
-- animation: `build/base_no_mkl/bin/convertAnimation examples/cubic/box-with-sphere-xlite/anim-xlite.json`
 
 ## Regenerating the Cubic Mesh Assets
 
@@ -211,31 +197,12 @@ build/base_no_mkl/bin/cubicMesher \
   --density 1000
 ```
 
-### `box-with-sphere-xlite`
-
-```bash
-build/base_no_mkl/bin/cubicMesher \
-  --input-mesh examples/cubic/box-with-sphere-xlite/box-with-sphere.obj \
-  --resolution 5 \
-  --output-mesh examples/cubic/box-with-sphere-xlite/box-with-sphere-xlite.veg \
-  --output-surface examples/cubic/box-with-sphere-xlite/box-with-sphere-xlite-surface.obj \
-  --E 1000000 \
-  --nu 0.45 \
-  --density 1000
-```
-
 ## Rebuilding Animation Outputs
 
 After `runSim` dumps the OBJ sequence, use the per-case animation config to convert it:
 
 ```bash
 build/base_no_mkl/bin/convertAnimation examples/cubic/<case>/anim.json
-```
-
-For `box-with-sphere-xlite`, whose animation config is `anim-xlite.json`, use:
-
-```bash
-build/base_no_mkl/bin/convertAnimation examples/cubic/box-with-sphere-xlite/anim-xlite.json
 ```
 
 If the optional output path is omitted, `convertAnimation` writes the `.abc` file next to the animation config and uses the mesh `name` field from that config as the output filename stem.

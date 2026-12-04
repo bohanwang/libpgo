@@ -58,8 +58,8 @@
   - the IPC shell animation config converts all 1000 frames (sequence-range is [first, last))
   - preview animations rendered from the output of this version replace the earlier recordings, except
     for dragon-dyn, whose full run would take days. The README shows them in an "Examples" gallery
-  - examples/cubic/box-with-sphere is removed; cubic/box-with-sphere-xlite and the tetrahedral
-    box-with-sphere remain
+  - examples/cubic/box-with-sphere and examples/cubic/box-with-sphere-xlite are removed; the tetrahedral
+    box-with-sphere and ipc/cubic/box-with-sphere remain
 
 - Fixes
   - contact: CCD tunneling for tiny, sliver and coplanar primitives; slow CCD queries for sliding contact;

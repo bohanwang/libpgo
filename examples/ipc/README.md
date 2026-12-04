@@ -171,7 +171,7 @@ Cubic unified IPC squash case with the material max-step limiter enabled. This m
 
 ### `cubic/box-with-sphere`
 
-Cubic unified IPC floor-contact example migrated from `examples/cubic/box-with-sphere-xlite`. This case removes the legacy external obstacle mesh and replaces it with the mapped-surface floor penalty path in `runIPCSim`.
+Cubic unified IPC floor-contact example: a soft slab and a sphere, on a coarse cubic mesh (`80` cubes, `174` vertices), drop onto the floor plane `y = -1`. The floor is the mapped-surface floor penalty in `runIPCSim`, not an obstacle mesh.
 
 ![cubic/box-with-sphere](cubic/box-with-sphere/box-with-sphere.gif)
 
@@ -179,7 +179,7 @@ Cubic unified IPC floor-contact example migrated from `examples/cubic/box-with-s
 - material: `stable-neo`
 - IPC params: explicit `ipc-dhat = 0.002`, `ipc-kappa = 3000.0`
 - floor params: `use-floor = true`, `floor-axis = y`, `floor-height = -1.0`, `floor-kappa = 1000.0`; the floor is a penalty, so the surface dips below `floor-height` (by up to about `0.15` in a full run)
-- config note: restores the source-case gravity direction with `g = [0, -9.81, 0]`
+- gravity: `g = [0, -9.81, 0]`
 - run: `build/base_no_mkl/bin/runIPCSim examples/ipc/cubic/box-with-sphere/box-ipc.json`
 - output: `examples/ipc/cubic/box-with-sphere/ret-box-with-sphere-ipc/`
 - animation: `build/base_no_mkl/bin/convertAnimation examples/ipc/cubic/box-with-sphere/anim.json`

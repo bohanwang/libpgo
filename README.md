@@ -192,13 +192,8 @@ Each example folder under `examples/` holds a config and its meshes; most also h
     <td align="center" width="33%"><img src="./examples/cubic/box-squash/box-squash.gif" width="260" alt="cubic/box-squash"><br><code>cubic/box-squash</code><br><sub>As <code>box-squash</code>.</sub></td>
   </tr>
   <tr>
-    <td align="center" width="33%"><img src="./examples/cubic/box-with-sphere-xlite/box-with-sphere-xlite.gif" width="260" alt="cubic/box-with-sphere-xlite"><br><code>cubic/box-with-sphere-xlite</code><br><sub>As <code>box-with-sphere</code>, on a coarse cubic mesh.</sub></td>
-    <td align="center" width="33%"><img src="./examples/cubic/box-with-sphere-xlite/box-with-sphere-xlite-surface.gif" width="260" alt="cubic/box-with-sphere-xlite"><br><sub>The coarse case with the extracted cubic surface as the display mesh (<code>box-with-sphere-xlite-surface.json</code>).</sub></td>
     <td align="center" width="33%"><img src="./examples/cubic/bunny/bunny.gif" width="260" alt="cubic/bunny"><br><code>cubic/bunny</code><br><sub>As <code>bunny</code>.</sub></td>
-  </tr>
-  <tr>
     <td align="center" width="33%"><img src="./examples/cubic/dragon-dyn/dragon-dyn.gif" width="260" alt="cubic/dragon-dyn"><br><code>cubic/dragon-dyn</code><br><sub>As <code>dragon-dyn</code>, on a cubic mesh.</sub></td>
-    <td></td>
     <td></td>
   </tr>
   <tr><th colspan="3">IPC contact: <code>runIPCSim</code> (see <a href="./examples/ipc/README.md"><code>examples/ipc</code></a>)</th></tr>
@@ -248,7 +243,7 @@ Main arguments:
 - `--output-surface`: optional extracted surface `.obj`
 - `--E`, `--nu`, `--density`: isotropic material parameters written into the output mesh
 
-Generated sample cubic assets are stored under `examples/cubic/`. See [`examples/cubic/README.md`](./examples/cubic/README.md) for the exact commands and parameters used for `box`, `box-hang`, `box-squash`, `bunny`, `dragon-dyn`, and `box-with-sphere-xlite`. IPC examples for `runIPCSim` are described in [`examples/ipc/README.md`](./examples/ipc/README.md).
+Generated sample cubic assets are stored under `examples/cubic/`. See [`examples/cubic/README.md`](./examples/cubic/README.md) for the exact commands and parameters used for `box`, `box-hang`, `box-squash`, `bunny`, and `dragon-dyn`. IPC examples for `runIPCSim` are described in [`examples/ipc/README.md`](./examples/ipc/README.md).
 
 ### Shell Simulation
 
