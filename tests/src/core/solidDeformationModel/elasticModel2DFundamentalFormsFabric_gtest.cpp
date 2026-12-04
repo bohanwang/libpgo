@@ -495,3 +495,104 @@ TEST(ElasticModel2DFundamentalFormsFabricGTest, FiberDirectionNormalToAFaceIsRej
   const std::vector<double> fiber = { 0, 0, 1 };
   EXPECT_THROW(fabricShell(rest, { 0, 1, 2 }, &fiber), std::invalid_argument);
 }
+
+TEST(ElasticModel2DFundamentalFormsFabricGTest, RestFormAndParameterDerivativesMatchFiniteDifferences)
+{
+  // Columns are the changes of dpsi/da and dpsi/db as one entry of abar or
+  // bbar (column-major), or one parameter, changes.
+  const Rest r = rest();
+  const auto m = material(r);
+  M2 bbar, b;
+  bbar << 0.05, -0.02, -0.02, 0.01;
+  b << 0.4, 0.1, 0.1, -0.3;
+  const M2 a = deformed(r, 1.08, 0.95, 0.4);
+  auto gradA = [&](const double *p, const M2 &abar) { M2 g; m.compute_dpsi_da(p, a.data(), abar.data(), g.data()); return vec(g); };
+  auto gradB = [&](const double *p, const M2 &abar, const M2 &bb) { M2 g; m.compute_dpsi_db(p, b.data(), abar.data(), bb.data(), g.data()); return vec(g); };
+  const double eps = 1e-6;
+
+  M4 dadabar, dbdabar, dbdbbar;
+  m.compute_d2psi_dadabar(kFabric, a.data(), r.abar.data(), dadabar.data());
+  m.compute_d2psi_db_dabar(kFabric, b.data(), r.abar.data(), bbar.data(), dbdabar.data());
+  m.compute_d2psi_db_dbbar(kFabric, b.data(), r.abar.data(), bbar.data(), dbdbbar.data());
+  for (int i = 0; i < 4; ++i) {
+    M2 D = M2::Zero();
+    D.data()[i] = 1;
+    const V4 fdA = (gradA(kFabric, r.abar + eps * D) - gradA(kFabric, r.abar - eps * D)) / (2 * eps);
+    EXPECT_LT((dadabar.col(i) - fdA).norm(), 1e-6 * std::max(1.0, fdA.norm())) << "d2psi/da dabar " << i;
+    const V4 fdB = (gradB(kFabric, r.abar + eps * D, bbar) - gradB(kFabric, r.abar - eps * D, bbar)) / (2 * eps);
+    EXPECT_LT((dbdabar.col(i) - fdB).norm(), 1e-7 * std::max(1e-3, fdB.norm())) << "d2psi/db dabar " << i;
+    const V4 fdBbar = (gradB(kFabric, r.abar, bbar + eps * D) - gradB(kFabric, r.abar, bbar - eps * D)) / (2 * eps);
+    EXPECT_LT((dbdbbar.col(i) - fdBbar).norm(), 1e-7 * std::max(1e-3, fdBbar.norm())) << "d2psi/db dbbar " << i;
+  }
+
+  Eigen::Matrix<double, 4, 12> dA, dB;
+  m.compute_d2psi_da_dparam(kFabric, a.data(), r.abar.data(), dA.data());
+  m.compute_d2psi_db_dparam(kFabric, b.data(), r.abar.data(), bbar.data(), dB.data());
+  for (int j = 0; j < 12; ++j) {
+    double pp[12], pm[12];
+    std::copy(kFabric, kFabric + 12, pp);
+    std::copy(kFabric, kFabric + 12, pm);
+    const double step = 1e-6 * std::max(1e-2, std::abs(kFabric[j]));
+    pp[j] += step;
+    pm[j] -= step;
+    const V4 fdA = (gradA(pp, r.abar) - gradA(pm, r.abar)) / (2 * step);
+    EXPECT_LT((dA.col(j) - fdA).norm(), 1e-6 * std::max(1e-3, fdA.norm())) << "d2psi/da dparam " << j;
+    const V4 fdB = (gradB(pp, r.abar, bbar) - gradB(pm, r.abar, bbar)) / (2 * step);
+    EXPECT_LT((dB.col(j) - fdB).norm(), 1e-6 * std::max(1e-6, fdB.norm())) << "d2psi/db dparam " << j;
+  }
+}
+
+TEST(ElasticModel2DFundamentalFormsFabricGTest, AssembledParameterDerivativesMatchFiniteDifferences)
+{
+  // df/da (a uniform rest stretch per face) and df/db (the 12 fabric
+  // parameters per face) of a small shell, against differences of its forces.
+  const std::vector<double> vertices = { 0, 0, 0, 1.1, 0.1, 0, 0.2, 0.9, 0.03, 0.5, -0.7, 0.2, 1.1, 1.1, -0.15, -0.6, 0.4, 0.3 };
+  const std::vector<int> triangles = { 0, 1, 2, 1, 0, 3, 2, 1, 4, 0, 2, 5 };
+  std::vector<double> fibers;
+  for (int e = 0; e < 4; ++e)
+    fibers.insert(fibers.end(), { 1, 0.4, 0.1 });
+  pgo::Logging::init();
+  pgo::Mesh::TriMeshGeo surface(6, vertices.data(), 4, triangles.data());
+  SDM::SimulationMeshENuhMaterial placeholder(10000, 0.4, 0.001);
+  std::shared_ptr<SDM::SimulationMesh> mesh(SDM::loadShellMesh(surface, &placeholder));
+  auto manager = std::make_shared<SDM::DeformationModelManager>();
+  manager->setMesh(mesh.get(), fibers.data());
+  manager->init(SDM::DeformationModelPlasticMaterial::SHELL_FF_DOF1, SDM::DeformationModelElasticMaterial::KOITER_FABRIC);
+  SDM::DeformationModelAssembler assembler(manager, nullptr);
+
+  const int n = static_cast<int>(vertices.size()), nele = mesh->getNumElements();
+  ES::VXd x(n);
+  for (int i = 0; i < n; ++i)
+    x[i] = vertices[i] + 0.08 * std::sin(0.57 * i + 0.13);
+  ES::VXd plastic(nele), elastic(12 * nele);
+  for (int e = 0; e < nele; ++e) {
+    plastic[e] = 1.0 + 0.05 * e;
+    elastic.segment<12>(12 * e) = ES::Mp<const Eigen::Matrix<double, 12, 1>>(kFabric);
+  }
+  auto force = [&](const ES::VXd &pl, const ES::VXd &el) {
+    ES::VXd g = ES::VXd::Zero(n);
+    assembler.computeGradient(x.data(), pl.data(), el.data(), g.data());
+    return g;
+  };
+
+  ES::SpMatD dfda = assembler.get_dfda_Template(), dfdb = assembler.get_dfdb_Template();
+  assembler.compute_df_da(x.data(), plastic.data(), elastic.data(), dfda);
+  assembler.compute_df_db(x.data(), plastic.data(), elastic.data(), dfdb);
+  const ES::MXd A = dfda, B = dfdb;
+  for (int j = 0; j < nele; ++j) {
+    ES::VXd pp = plastic, pm = plastic;
+    pp[j] += 1e-6;
+    pm[j] -= 1e-6;
+    const ES::VXd fd = (force(pp, elastic) - force(pm, elastic)) / 2e-6;
+    EXPECT_LT((A.col(j) - fd).norm(), 1e-6 * std::max(1.0, fd.norm())) << "plastic " << j;
+  }
+  for (int j = 0; j < 12 * nele; ++j) {
+    ES::VXd ep = elastic, em = elastic;
+    // A larger relative step: some parameters (alpha) change the forces little.
+    const double step = 1e-4 * std::max(1e-2, std::abs(elastic[j]));
+    ep[j] += step;
+    em[j] -= step;
+    const ES::VXd fd = (force(plastic, ep) - force(plastic, em)) / (2 * step);
+    EXPECT_LT((B.col(j) - fd).norm(), 1e-6 * std::max(1e-3, fd.norm())) << "elastic " << j;
+  }
+}

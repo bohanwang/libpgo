@@ -101,9 +101,32 @@ struct Fiber
     psi = (k1 / (2.0 * k2)) * std::expm1(k2 * r * r);
     d1 = k1 * r * E * dr;
     d2 = k1 * ((dr * dr) * E * (1.0 + 2.0 * k2 * r * r) + r * E * d2r);
+    d1_dk1 = r * E * dr;
+    d1_dk2 = k1 * r * r * r * E * dr;
   }
   double psi, d1, d2;
+  double d1_dk1, d1_dk2;  // derivatives of d1 with respect to k1 and k2
 };
+
+// Shear saturation (ks / 2) d^2 / (1 + alpha d^2): its first and second
+// derivatives in d, and those of the first with respect to ks and alpha.
+struct Shear
+{
+  Shear(double d, double ks, double alpha)
+  {
+    const double denom = 1.0 + alpha * d * d;
+    d1 = ks * d / (denom * denom);
+    d2 = ks * (1.0 - 3.0 * alpha * d * d) / (denom * denom * denom);
+    d1_dks = d / (denom * denom);
+    d1_dalpha = -2.0 * ks * d * d * d / (denom * denom * denom);
+  }
+  double d1, d2, d1_dks, d1_dalpha;
+};
+
+inline ES::V4d vec(const ES::M2d &m)
+{
+  return ES::Mp<const ES::V4d>(m.data());
+}
 
 // The fiber frame: warp and weft directions of unit length in the rest metric.
 struct Frame
@@ -250,6 +273,124 @@ void ElasticModel2DFundamentalFormsFabric::compute_d2psi_db2(const double *param
     2.0 * p.kappa12 * m12 * m12.transpose();
 
   (ES::Mp<ES::M4d>(db2_)) = pack_Mandel3To4(Hbb) * (p.h * p.h * p.h / 12);
+}
+
+// Derivatives of dpsi/da and dpsi/db with respect to the rest forms, one
+// column per entry of abar or bbar (column-major), as each entry alone
+// changes them. The yarn directions are fixed in the element's coordinates;
+// a change D of abar rescales e_i = w_i / |w_i|_abar by -rho_i / 2 with
+// rho_i = e_i.(D e_i), so I4, E11 change by -rho1 times themselves, I6, E22
+// by -rho2 and I8, E12 by -(rho1 + rho2) / 2.
+void ElasticModel2DFundamentalFormsFabric::compute_d2psi_dadabar(const double *param, const double a_[4], const double abar_[4], double dadabar_[16]) const
+{
+  const Parameters p(param);
+  const ES::M2d a = symmetrize(ES::Mp<const ES::M2d>(a_));
+  const ES::M2d abar = ES::Mp<const ES::M2d>(abar_);
+  const ES::M2d abarInv = abar.inverse();
+  const Frame f(warpDir, weftDir, abar);
+
+  const double I4 = f.e1.dot(a * f.e1), I6 = f.e2.dot(a * f.e2), I8 = f.e1.dot(a * f.e2);
+  const Fiber warp(I4, p.k1_4, p.k2_4, eps4), weft(I6, p.k1_6, p.k2_6, eps6);
+  const Shear shear(I8 - p.I8_0, p.ks, p.alpha);
+  // The matrix term's -(det abar / det a) a^-1.
+  ES::M2d Q = ES::M2d::Zero();
+  if (p.mu0 > 0) {
+    ES::V3d dq;
+    inverseAreaRatio(a, abar, &dq, nullptr);
+    Q = mandelToSym(dq);
+  }
+
+  ES::Mp<ES::M4d> out(dadabar_);
+  for (int i = 0; i < 4; i++) {
+    ES::M2d D = ES::M2d::Zero();
+    D.data()[i] = 1.0;
+    const double rho1 = f.e1.dot(D * f.e1), rho2 = f.e2.dot(D * f.e2);
+    ES::M2d dG = -rho1 * (warp.d2 * I4 + warp.d1) * f.E11 - rho2 * (weft.d2 * I6 + weft.d1) * f.E22 -
+      0.5 * (rho1 + rho2) * (shear.d2 * I8 + shear.d1) * f.E12;
+    if (p.mu0 > 0)
+      dG += 0.5 * p.mu0 * (-abarInv * D * abarInv + Q * (abarInv * D).trace());
+    out.col(i) = vec(dG) * p.h;
+  }
+}
+
+void ElasticModel2DFundamentalFormsFabric::compute_d2psi_db_dabar(const double *param, const double b_[4], const double abar_[4], const double bbar_[4], double dbdabar_[16]) const
+{
+  const Parameters p(param);
+  const ES::M2d abar = ES::Mp<const ES::M2d>(abar_);
+  const ES::M2d delta = symmetrize(ES::Mp<const ES::M2d>(b_) - ES::Mp<const ES::M2d>(bbar_));
+  const Frame f(warpDir, weftDir, abar);
+
+  // Each term kappa bij Eij scales with the frame twice.
+  const double b11 = f.e1.dot(delta * f.e1), b22 = f.e2.dot(delta * f.e2), b12 = f.e1.dot(delta * f.e2);
+  ES::Mp<ES::M4d> out(dbdabar_);
+  for (int i = 0; i < 4; i++) {
+    ES::M2d D = ES::M2d::Zero();
+    D.data()[i] = 1.0;
+    const double rho1 = f.e1.dot(D * f.e1), rho2 = f.e2.dot(D * f.e2);
+    const ES::M2d dG = -2.0 * rho1 * p.kappa11 * b11 * f.E11 - 2.0 * rho2 * p.kappa22 * b22 * f.E22 -
+      2.0 * (rho1 + rho2) * p.kappa12 * b12 * f.E12;
+    out.col(i) = vec(dG) * (p.h * p.h * p.h / 12);
+  }
+}
+
+void ElasticModel2DFundamentalFormsFabric::compute_d2psi_db_dbbar(const double *param, const double b_[4], const double abar_[4], const double bbar_[4], double dbdbbar_[16]) const
+{
+  // dpsi/db depends on b - bbar only.
+  compute_d2psi_db2(param, b_, abar_, bbar_, dbdbbar_);
+  ES::Mp<ES::M4d>(dbdbbar_) *= -1.0;
+}
+
+// Derivatives of dpsi/da and dpsi/db with respect to the 12 parameters, one
+// column each. The matrix term's column is its derivative for mu0 >= 0.
+void ElasticModel2DFundamentalFormsFabric::compute_d2psi_da_dparam(const double *param, const double a_[4], const double abar_[4], double d2psi_dadparam[/*4 x 12*/]) const
+{
+  const Parameters p(param);
+  const ES::M2d a = symmetrize(ES::Mp<const ES::M2d>(a_));
+  const ES::M2d abar = ES::Mp<const ES::M2d>(abar_);
+  const Frame f(warpDir, weftDir, abar);
+
+  ES::M2d matrix = ES::M2d::Zero();  // d(psi_a / h) / d mu0
+  {
+    ES::V3d dq;
+    inverseAreaRatio(a, abar, &dq, nullptr);
+    matrix = 0.5 * (abar.inverse() + mandelToSym(dq));
+  }
+  const Fiber warp(f.e1.dot(a * f.e1), p.k1_4, p.k2_4, eps4), weft(f.e2.dot(a * f.e2), p.k1_6, p.k2_6, eps6);
+  const Shear shear(f.e1.dot(a * f.e2) - p.I8_0, p.ks, p.alpha);
+
+  ES::M2d gradient = warp.d1 * f.E11 + weft.d1 * f.E22 + shear.d1 * f.E12;  // dpsi_a/da / h
+  if (p.mu0 > 0)
+    gradient += p.mu0 * matrix;
+
+  Eigen::Map<Eigen::Matrix<double, 4, 12>> out(d2psi_dadparam);
+  out.setZero();
+  out.col(0) = vec(matrix) * p.h;
+  out.col(1) = vec(f.E11) * warp.d1_dk1 * p.h;
+  out.col(2) = vec(f.E11) * warp.d1_dk2 * p.h;
+  out.col(3) = vec(f.E22) * weft.d1_dk1 * p.h;
+  out.col(4) = vec(f.E22) * weft.d1_dk2 * p.h;
+  out.col(5) = vec(f.E12) * shear.d1_dks * p.h;
+  out.col(6) = vec(f.E12) * shear.d1_dalpha * p.h;
+  out.col(10) = -vec(f.E12) * shear.d2 * p.h;
+  out.col(11) = vec(gradient);
+}
+
+void ElasticModel2DFundamentalFormsFabric::compute_d2psi_db_dparam(const double *param, const double b_[4], const double abar_[4], const double bbar_[4], double d2psi_dbdparam[/*4 x 12*/]) const
+{
+  const Parameters p(param);
+  const ES::M2d abar = ES::Mp<const ES::M2d>(abar_);
+  const ES::M2d delta = symmetrize(ES::Mp<const ES::M2d>(b_) - ES::Mp<const ES::M2d>(bbar_));
+  const Frame f(warpDir, weftDir, abar);
+
+  const double b11 = f.e1.dot(delta * f.e1), b22 = f.e2.dot(delta * f.e2), b12 = f.e1.dot(delta * f.e2);
+  const double scale = p.h * p.h * p.h / 12;
+  Eigen::Map<Eigen::Matrix<double, 4, 12>> out(d2psi_dbdparam);
+  out.setZero();
+  out.col(7) = vec(f.E11) * b11 * scale;
+  out.col(8) = vec(f.E22) * b22 * scale;
+  out.col(9) = vec(f.E12) * 2.0 * b12 * scale;
+  const ES::M2d gradient = p.kappa11 * b11 * f.E11 + p.kappa22 * b22 * f.E22 + 2.0 * p.kappa12 * b12 * f.E12;
+  out.col(11) = vec(gradient) * (p.h * p.h / 4);
 }
 
 }  // namespace SolidDeformationModel

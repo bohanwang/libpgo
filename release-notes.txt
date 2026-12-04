@@ -47,6 +47,8 @@
     triangle's warp from its element fiber direction (setMesh), projected onto the rest face, and the weft
     perpendicular to it in the rest metric; without fiber directions the warp lies along the face's first edge
     (warp and weft were the face's two edge directions, not perpendicular, so the rest was sheared)
+  - koiter-fabric provides the derivatives of its forces with respect to the rest shape and to its parameters
+    (DeformationModelAssembler::compute_df_da, compute_df_db), which were left unset (uninitialized values)
 
 - Examples and documentation
   - every example was rerun on the CPU (the longest ones for part of their steps); README.md, examples/cubic/README.md and examples/ipc/README.md are updated to match
