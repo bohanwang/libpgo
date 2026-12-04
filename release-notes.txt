@@ -25,8 +25,9 @@
 - Examples and documentation
   - every example was rerun on the CPU (the longest ones for part of their steps); README.md, examples/cubic/README.md and examples/ipc/README.md are updated to match
   - the IPC shell animation config converts all 1000 frames (sequence-range is [first, last))
-  - preview animations for every example, rendered from the output of this version, replace the earlier
-    recordings; the README shows them in an "Examples" gallery
+  - preview animations rendered from the output of this version replace the earlier recordings, except
+    for dragon-dyn, whose full run would take days; the full cubic box-with-sphere case has no preview,
+    as its full run would take weeks. The README shows them in an "Examples" gallery
 
 - Fixes
   - contact: CCD tunneling for tiny, sliver and coplanar primitives; slow CCD queries for sliding contact;

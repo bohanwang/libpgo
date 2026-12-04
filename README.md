@@ -142,7 +142,7 @@ We provide three python scripts to test the installation.
         python src/python/pypgo/pgo_run_sim.py examples/box/box.json
     ```
 
-    The output folder is resolved relative to the config file, so the box example writes a `retNNNN.obj` surface to `examples/box/ret-box/` every `dump-interval` steps. (`runSim` on the same config also writes a `deformNNNN.u` state file for every step.) The `box`, `box-hang` and `box-squash` examples finish in minutes. The others take much longer: with `runSim` on 16 cores (`base` preset), `bunny` took about 42 minutes, and `dragon-dyn` needs 1 to 1.5 minutes per step once the dragon reaches the ground, an estimated 3 days for its 4000 steps.
+    The output folder is resolved relative to the config file, so the box example writes a `retNNNN.obj` surface to `examples/box/ret-box/` every `dump-interval` steps. (`runSim` on the same config also writes a `deformNNNN.u` state file for every step.) The `box`, `box-hang` and `box-squash` examples finish in minutes. The others take much longer: with `runSim` on 16 cores (`base` preset), `bunny` took about 42 minutes and `box-with-sphere` about 4 hours, and `dragon-dyn` needs 30 to 90 seconds per step once the dragon reaches the ground, an estimated 2 to 3 days for its 4000 steps.
 
     All simulation tools use implicit backward Euler (BE) time integration. `src/tools/runSim/runSim.cpp` also contains a TR-BDF2 integrator (it does not support friction), commented out, that can be swapped in. The box example should look like the first animation under [Examples](#examples).
 
@@ -176,7 +176,7 @@ Each example folder under `examples/` holds a config and its meshes; most also h
     <td align="center" width="33%"><img src="./examples/box-squash/box-squash.gif" width="260" alt="box-squash"><br><code>box-squash</code><br><sub>One face is held (red) and the opposite face (blue) is pulled 2.55 along &minus;z, five box depths.</sub></td>
   </tr>
   <tr>
-    <td align="center" width="33%"><img src="./examples/box-with-sphere/box-with-sphere.gif" width="260" alt="box-with-sphere"><br><code>box-with-sphere</code><br><sub>A soft slab and a sphere drop onto a block.<br><i>Recorded with an earlier version.</i></sub></td>
+    <td align="center" width="33%"><img src="./examples/box-with-sphere/box-with-sphere.gif" width="260" alt="box-with-sphere"><br><code>box-with-sphere</code><br><sub>A soft slab and a sphere drop onto a block; the sphere settles on the slab.</sub></td>
     <td align="center" width="33%"><img src="./examples/bunny/bunny.gif" width="260" alt="bunny"><br><code>bunny</code><br><sub>A bunny drops onto a block.</sub></td>
     <td align="center" width="33%"><img src="./examples/dragon-dyn/dragon-dyn.gif" width="260" alt="dragon-dyn"><br><code>dragon-dyn</code><br><sub>A dragon drops into the bowl in the ground block and, with no friction or damping, slides back and forth across it.<br><i>Recorded with an earlier version.</i></sub></td>
   </tr>
