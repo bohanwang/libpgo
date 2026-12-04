@@ -95,7 +95,9 @@ Current config convention:
 
 ### `shell`
 
-Existing shell self-contact IPC example. This is the legacy shell-only setup under `examples/ipc`. Its 10000 steps take about half an hour or more in a release build.
+Existing shell self-contact IPC example. This is the legacy shell-only setup under `examples/ipc`: the sheet hangs from the 14 top-edge vertices in `shell-fixed0.txt` for the whole run (`runShellSim` on `examples/shell` releases them after half the steps). Its 10000 steps take about half an hour or more in a release build.
+
+![shell](shell/shell.gif)
 
 - files: `shell.obj`, `shell-fixed0.txt`, `shell-ipc.json`, `anim.json`
 - material: `koiter-stvk`
@@ -107,7 +109,9 @@ Existing shell self-contact IPC example. This is the legacy shell-only setup und
 
 ### `tet/box-hang`
 
-Minimal tetrahedral unified IPC hanging-box case. This is the compact tet sanity check for the `runIPCSim` volume path: it pins the vertices listed in `box-fixed.txt`, uses `stable-neo`, and writes a display-surface OBJ sequence through the embedded IPC mapping.
+Minimal tetrahedral unified IPC hanging-box case. This is the compact tet sanity check for the `runIPCSim` volume path: it holds the one corner vertex listed in `box-fixed.txt` through a soft attachment, so the box swings around that corner, uses `stable-neo`, and writes a display-surface OBJ sequence through the embedded IPC mapping.
+
+![tet/box-hang](tet/box-hang/box-hang.gif)
 
 - files: `box.obj`, `box.veg`, `box-fixed.txt`, `box-ipc.json`, `anim.json`
 - material: `stable-neo`
@@ -122,6 +126,10 @@ Minimal tetrahedral unified IPC hanging-box case. This is the compact tet sanity
 
 Tet unified IPC squash case with the material max-step limiter enabled. This setup is intentionally not contact-rich: it holds one full tet volume face and pulls the opposite face by `-2.55` along the volume mesh `z` axis, about five times the box depth, both through soft attachments with `coeff = 1e5`. In current runs the limiter never shortens a step (the max-step summary reports `materialClampCount=0` on all 200 steps), so this case checks that unified IPC runs with `enable-material-max-step = true`, not the clamp itself; the `runSim` case `examples/cubic/box-squash` does exercise it. Newton does not reach its tolerance on most steps.
 
+![tet/box-squash](tet/box-squash/box-squash.gif)
+
+Red dots: the held face; blue dots: the pulled face.
+
 - files: `box.obj`, `box.veg`, `box-zmin-fixed.txt`, `box-zmax-push.txt`, `box-ipc.json`, `anim.json`
 - material: `stable-neo`
 - IPC params: explicit `ipc-dhat = 0.002`, `ipc-kappa = 3000.0`
@@ -133,7 +141,9 @@ Tet unified IPC squash case with the material max-step limiter enabled. This set
 
 ### `cubic/box-hang`
 
-Minimal cubic unified IPC hanging-box case. This case mirrors the tet setup, but drives contact and output from a cubic volumetric simulation mesh.
+Minimal cubic unified IPC hanging-box case. This case mirrors the tet setup, but drives contact and output from a cubic volumetric simulation mesh. Its `box-fixed.txt` holds a different bottom corner from the tet case.
+
+![cubic/box-hang](cubic/box-hang/box-hang.gif)
 
 - files: `box.obj`, `box.veg`, `box-fixed.txt`, `box-ipc.json`, `anim.json`
 - material: `stable-neo`
@@ -148,6 +158,8 @@ Minimal cubic unified IPC hanging-box case. This case mirrors the tet setup, but
 
 Cubic unified IPC squash case with the material max-step limiter enabled. This mirrors the tet squash setup, but drives the embedded IPC path from a cubic volume mesh. As in the tet case, the limiter never shortens a step in current runs (`materialClampCount=0` on all 200 steps), and Newton does not reach its tolerance on most steps. The box buckles at around frame 110; the direction it buckles in is a symmetric choice that small numerical differences can flip.
 
+![cubic/box-squash](cubic/box-squash/box-squash.gif)
+
 - files: `box.obj`, `box.veg`, `box-zmin-fixed.txt`, `box-zmax-push.txt`, `box-ipc.json`, `anim.json`
 - material: `stable-neo`
 - IPC params: explicit `ipc-dhat = 0.002`, `ipc-kappa = 3000.0`
@@ -160,6 +172,8 @@ Cubic unified IPC squash case with the material max-step limiter enabled. This m
 ### `cubic/box-with-sphere`
 
 Cubic unified IPC floor-contact example migrated from `examples/cubic/box-with-sphere-xlite`. This case removes the legacy external obstacle mesh and replaces it with the mapped-surface floor penalty path in `runIPCSim`.
+
+![cubic/box-with-sphere](cubic/box-with-sphere/box-with-sphere.gif)
 
 - files: `box-with-sphere.obj`, `box-with-sphere.veg`, `box-ipc.json`, `anim.json`
 - material: `stable-neo`

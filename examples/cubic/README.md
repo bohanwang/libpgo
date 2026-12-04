@@ -58,18 +58,19 @@ Current config convention:
 
 ## Previews
 
-Recorded previews under `examples/cubic/media/`:
+Rendered from the `retNNNN.obj` frames each config writes (about 100 evenly spaced frames, 15 frames per second). Red dots mark held vertices; blue dots mark the vertices pulled to a moving target.
 
 | Case | Preview |
 | --- | --- |
-| `box` | ![box preview](media/box_rec.gif) |
-| `box-hang` | preview not committed |
-| `box-squash` | preview not committed |
-| `bunny` | ![bunny preview](media/bunny_rec.gif) |
-| `dragon-dyn` | ![dragon preview](media/dragon_rec.gif) |
-| `box-with-sphere-xlite` | ![box-with-sphere-xlite preview](media/box-with-sphere_rec.gif) |
+| `box` | ![box](box/box.gif) |
+| `box-hang` | ![box-hang](box-hang/box-hang.gif) |
+| `box-squash` | ![box-squash](box-squash/box-squash.gif) |
+| `bunny` | ![bunny](bunny/bunny.gif) |
+| `dragon-dyn` | ![dragon-dyn](media/dragon_rec.gif)<br>Recorded with an earlier version. |
+| `box-with-sphere-xlite` | ![box-with-sphere-xlite](box-with-sphere-xlite/box-with-sphere-xlite.gif) |
+| `box-with-sphere-xlite` (`box-with-sphere-xlite-surface.json`) | ![box-with-sphere-xlite-surface](box-with-sphere-xlite/box-with-sphere-xlite-surface.gif) |
 
-`media/box-with-sphere_rec.gif` currently comes from the lightweight `box-with-sphere-xlite` run. The full `box-with-sphere` case is included below, but its preview GIF has not been committed yet.
+The full `box-with-sphere` case has no preview yet: a full run is very long (see [its notes](#box-with-sphere)).
 
 ## Case Guide
 
@@ -138,7 +139,6 @@ Full-resolution two-component example generated from the box-plus-sphere input s
 - observed mesh size: `57366` vertices, `51845` elements
 - run: `build/base_no_mkl/bin/runSim examples/cubic/box-with-sphere/box-with-sphere.json`
 - animation: `build/base_no_mkl/bin/convertAnimation examples/cubic/box-with-sphere/anim.json`
-- note: the full-resolution GIF has not been committed under `examples/cubic/media/` yet
 
 ### `box-with-sphere-xlite`
 

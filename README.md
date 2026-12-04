@@ -144,33 +144,7 @@ We provide three python scripts to test the installation.
 
     The output folder is resolved relative to the config file, so the box example writes a `retNNNN.obj` surface to `examples/box/ret-box/` every `dump-interval` steps. (`runSim` on the same config also writes a `deformNNNN.u` state file for every step.) The `box`, `box-hang` and `box-squash` examples finish in minutes; `bunny`, `dragon-dyn` and `box-with-sphere` take hours.
 
-    The expected result will look like the first image. All simulation tools use implicit backward Euler (BE) time integration. `src/tools/runSim/runSim.cpp` also contains a TR-BDF2 integrator (it does not support friction), commented out, that can be swapped in. The previews below were recorded with earlier versions of the code.
-    <table style="width: 100%; table-layout: fixed; border-collapse: collapse;">
-        <tr>
-            <th style="width: 50%;text-align:center; border-top: 1px solid #ddd;">Box</th>
-            <th style="width: 50%;text-align:center; border-top: 1px solid #ddd;">Box with Sphere</th>
-        </tr>
-        <tr>
-            <td style="text-align: center; border-bottom: 1px solid #ddd;"><img src="./examples/box/box.gif" alt="box"></td>
-            <td style="text-align: center; border-bottom: 1px solid #ddd;"><img src="./examples/box-with-sphere/box-with-sphere.gif" alt="box with sphere"></td>
-        </tr>
-        <tr>
-            <th style="width: 50%;text-align:center;">Dragon</th>
-            <th style="width: 50%;text-align:center;">Bunny</th>
-        </tr>
-        <tr>
-            <td style="text-align: center; border-bottom: 1px solid #ddd;"><img src="./examples/dragon-dyn/dragon-dyn.gif" alt="dragon"></td>
-            <td style="text-align: center; border-bottom: 1px solid #ddd;"><img src="./examples/bunny/bunny.gif" alt="bunny"></td>
-        </tr>
-        <tr>
-            <th style="width: 50%;text-align:center;">Rest Dragon</th>
-            <th style="width: 50%;text-align:center;">Deformed Dragon</th>           
-        </tr>
-        <tr>
-            <td style="text-align: center; border-bottom: 1px solid #ddd;"><img src="./examples/dragon/dragon-rest.png" alt="dragon rest shape"></td>
-            <td style="text-align: center; border-bottom: 1px solid #ddd;"><img src="./examples/dragon/dragon-deformed.png" alt="dragon deformed shape"></td>
-        </tr>
-    </table>
+    All simulation tools use implicit backward Euler (BE) time integration. `src/tools/runSim/runSim.cpp` also contains a TR-BDF2 integrator (it does not support friction), commented out, that can be swapped in. The box example should look like the first animation under [Examples](#examples).
 
 3. `pgo_dump_abc.py`. It creates the abc file that can be used for blender/maya from config file `anim.json`. Essentially, it takes the simulation output `.obj` sequences and output a `.abc` file.
 
@@ -189,6 +163,56 @@ We provide three python scripts to test the installation.
     `sequence-range` is `[first, last)`: frames `first` to `last - 1` are converted. With `"save-cache": 1` at the top level of the config, the driving displacements of each mesh are cached in `<name>-uAll.u` next to the config and reused by later conversions; the cache is rebuilt when it is older than the config, the driving mesh or a sequence file, or does not match them. Without it, nothing is cached.
 
     An optional per-mesh `"scale": "embedded,embedding,displacement"` (default `"1,1,1"`) scales the display mesh (`embedded`) and the driving mesh (`embedding`). `objmesh` frames are read in the driving mesh file's units and scaled with the driving mesh, then the motion is multiplied by `displacement`, so a frame equal to the rest pose stays at the scaled rest pose. `u`/`uall` displacement files are multiplied by `displacement` only; if a file is in the driving mesh file's units, set `displacement` equal to `embedding`.
+
+## Examples
+
+Each example folder under `examples/` holds a config and its meshes; most also hold an `anim.json` for the Alembic conversion. The animations below were rendered from the `retNNNN.obj` frames these configs produce (about 100 evenly spaced frames per example, played at 15 frames per second). Red dots mark held vertices; blue dots mark the vertices pulled to a moving target.
+
+<table>
+  <tr><th colspan="3">Tetrahedral meshes: <code>runSim</code> and <code>pgo_run_sim.py</code></th></tr>
+  <tr>
+    <td align="center" width="33%"><img src="./examples/box/box.gif" width="260" alt="box"><br><code>box</code><br><sub>A soft cube falls onto the ground, bounces and comes to rest.</sub></td>
+    <td align="center" width="33%"><img src="./examples/box-hang/box-hang.gif" width="260" alt="box-hang"><br><code>box-hang</code><br><sub>A cube held at one corner (red) swings under gravity.</sub></td>
+    <td align="center" width="33%"><img src="./examples/box-squash/box-squash.gif" width="260" alt="box-squash"><br><code>box-squash</code><br><sub>One face is held (red) and the opposite face (blue) is pulled 2.55 along &minus;z, five box depths.</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="33%"><img src="./examples/box-with-sphere/box-with-sphere.gif" width="260" alt="box-with-sphere"><br><code>box-with-sphere</code><br><sub>A soft slab and a sphere drop onto a block.<br><i>Recorded with an earlier version.</i></sub></td>
+    <td align="center" width="33%"><img src="./examples/bunny/bunny.gif" width="260" alt="bunny"><br><code>bunny</code><br><sub>A bunny drops onto a block.</sub></td>
+    <td align="center" width="33%"><img src="./examples/dragon-dyn/dragon-dyn.gif" width="260" alt="dragon-dyn"><br><code>dragon-dyn</code><br><sub>A dragon drops onto the ground.<br><i>Recorded with an earlier version.</i></sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="33%"><img src="./examples/dragon/dragon-rest.png" width="260" alt="dragon"><br><code>dragon</code><br><sub>Static solve: the rest shape, with the held vertices in red.</sub></td>
+    <td align="center" width="33%"><img src="./examples/dragon/dragon-deformed.png" width="260" alt="dragon"><br><sub>The static equilibrium under gravity.</sub></td>
+    <td align="center" width="33%"><img src="./examples/shell/shell.gif" width="260" alt="shell"><br><code>shell</code><br><sub>Run with <code>runShellSim</code>: a sheet held along its top edge (red); the tool releases it after half the steps and it falls onto the ground.</sub></td>
+  </tr>
+  <tr><th colspan="3">Cubic meshes: <code>runSim</code> (see <a href="./examples/cubic/README.md"><code>examples/cubic</code></a>)</th></tr>
+  <tr>
+    <td align="center" width="33%"><img src="./examples/cubic/box/box.gif" width="260" alt="cubic/box"><br><code>cubic/box</code><br><sub>As <code>box</code>, on a cubic mesh.</sub></td>
+    <td align="center" width="33%"><img src="./examples/cubic/box-hang/box-hang.gif" width="260" alt="cubic/box-hang"><br><code>cubic/box-hang</code><br><sub>As <code>box-hang</code>; the held corner is a different one.</sub></td>
+    <td align="center" width="33%"><img src="./examples/cubic/box-squash/box-squash.gif" width="260" alt="cubic/box-squash"><br><code>cubic/box-squash</code><br><sub>As <code>box-squash</code>.</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="33%"><img src="./examples/cubic/box-with-sphere-xlite/box-with-sphere-xlite.gif" width="260" alt="cubic/box-with-sphere-xlite"><br><code>cubic/box-with-sphere-xlite</code><br><sub>The same scene on a coarse cubic mesh.</sub></td>
+    <td align="center" width="33%"><img src="./examples/cubic/box-with-sphere-xlite/box-with-sphere-xlite-surface.gif" width="260" alt="cubic/box-with-sphere-xlite"><br><sub>The coarse case with the extracted cubic surface as the display mesh (<code>box-with-sphere-xlite-surface.json</code>).</sub></td>
+    <td align="center" width="33%"><img src="./examples/cubic/bunny/bunny.gif" width="260" alt="cubic/bunny"><br><code>cubic/bunny</code><br><sub>As <code>bunny</code>.</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="33%"><img src="./examples/cubic/media/dragon_rec.gif" width="260" alt="cubic/dragon-dyn"><br><code>cubic/dragon-dyn</code><br><sub>As <code>dragon-dyn</code>.<br><i>Recorded with an earlier version.</i></sub></td>
+    <td></td>
+    <td></td>
+  </tr>
+  <tr><th colspan="3">IPC contact: <code>runIPCSim</code> (see <a href="./examples/ipc/README.md"><code>examples/ipc</code></a>)</th></tr>
+  <tr>
+    <td align="center" width="33%"><img src="./examples/ipc/tet/box-hang/box-hang.gif" width="260" alt="ipc/tet/box-hang"><br><code>ipc/tet/box-hang</code><br><sub>As <code>box-hang</code>.</sub></td>
+    <td align="center" width="33%"><img src="./examples/ipc/tet/box-squash/box-squash.gif" width="260" alt="ipc/tet/box-squash"><br><code>ipc/tet/box-squash</code><br><sub>As <code>box-squash</code>.</sub></td>
+    <td align="center" width="33%"><img src="./examples/ipc/cubic/box-hang/box-hang.gif" width="260" alt="ipc/cubic/box-hang"><br><code>ipc/cubic/box-hang</code><br><sub>As <code>cubic/box-hang</code>.</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="33%"><img src="./examples/ipc/cubic/box-squash/box-squash.gif" width="260" alt="ipc/cubic/box-squash"><br><code>ipc/cubic/box-squash</code><br><sub>As <code>cubic/box-squash</code>.</sub></td>
+    <td align="center" width="33%"><img src="./examples/ipc/cubic/box-with-sphere/box-with-sphere.gif" width="260" alt="ipc/cubic/box-with-sphere"><br><code>ipc/cubic/box-with-sphere</code><br><sub>A soft slab and a sphere drop onto the floor plane y = &minus;1.</sub></td>
+    <td align="center" width="33%"><img src="./examples/ipc/shell/shell.gif" width="260" alt="ipc/shell"><br><code>ipc/shell</code><br><sub>A sheet held along its top edge (red), with self-contact.</sub></td>
+  </tr>
+</table>
 
 ## Tools
 
