@@ -14,12 +14,14 @@
 #include "triMeshGeo.h"
 #include "volumetricMesh.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -202,11 +204,6 @@ fs::path tetIPCExampleDir()
 fs::path cubicIPCExampleDir()
 {
   return fs::path(kCubicIPCExampleDir);
-}
-
-fs::path cubicBoxSquashIPCExampleDir()
-{
-  return fs::path(__FILE__).parent_path().parent_path().parent_path().parent_path() / "examples" / "ipc" / "cubic" / "box-squash";
 }
 
 fs::path tetIPCConfigPath()
@@ -404,10 +401,48 @@ std::string makeCubicIPCConfig(const fs::path &tempDir, int numTimesteps,
     scale, includeIPCFields, ipcHeuristic, material, 0.002, 3000.0, dumpInterval, true, logLevel, useFloor, floorAxis, floorHeight, floorKappa);
 }
 
+// Writes the volume vertex IDs of the cubic IPC example box's z-min and
+// z-max faces to `zMinPath` and `zMaxPath`.
+void writeCubicBoxZFaceVertexFiles(const fs::path &zMinPath, const fs::path &zMaxPath)
+{
+  initializeRunIPCSimTestEnvironment();
+
+  const fs::path configPath = cubicIPCExampleDir() / "box-ipc.json";
+  pgo::ConfigFileJSON config;
+  if (!config.open(configPath.string().c_str())) {
+    throw std::runtime_error("Failed to open IPC example config: " + configPath.string());
+  }
+  const std::unique_ptr<pgo::VolumetricMeshes::VolumetricMesh> mesh =
+    pgo::RunSim::loadValidatedVolumeMesh(pgo::RunSim::parseVolumeMeshInputConfig(config), 1.0);
+
+  double zMin = std::numeric_limits<double>::infinity();
+  double zMax = -std::numeric_limits<double>::infinity();
+  for (int vi = 0; vi < mesh->getNumVertices(); vi++) {
+    zMin = std::min(zMin, mesh->getVertex(vi)[2]);
+    zMax = std::max(zMax, mesh->getVertex(vi)[2]);
+  }
+
+  std::ostringstream zMinIDs, zMaxIDs;
+  const double tolerance = 1e-9 * (zMax - zMin);
+  for (int vi = 0; vi < mesh->getNumVertices(); vi++) {
+    if (mesh->getVertex(vi)[2] <= zMin + tolerance)
+      zMinIDs << vi << "\n";
+    if (mesh->getVertex(vi)[2] >= zMax - tolerance)
+      zMaxIDs << vi << "\n";
+  }
+  writeTextFile(zMinPath, zMinIDs.str());
+  writeTextFile(zMaxPath, zMaxIDs.str());
+}
+
+// The cubic IPC example box, held at its z-min face and with its z-max face
+// pulled far enough that the material max-step limiter shortens steps.
 std::string makeCubicSquashIPCConfig(const fs::path &tempDir, int numTimesteps, const std::string &logLevel = "info")
 {
-  const fs::path exampleDir = cubicBoxSquashIPCExampleDir();
+  const fs::path exampleDir = cubicIPCExampleDir();
   const fs::path outputDir = tempDir / "cubic-squash-output";
+  const fs::path zMinPath = tempDir / "box-zmin-fixed.txt";
+  const fs::path zMaxPath = tempDir / "box-zmax-push.txt";
+  writeCubicBoxZFaceVertexFiles(zMinPath, zMaxPath);
 
   std::ostringstream json;
   json << "{\n"
@@ -415,12 +450,12 @@ std::string makeCubicSquashIPCConfig(const fs::path &tempDir, int numTimesteps, 
        << "  \"surface-mesh\": " << quotePath(exampleDir / "box.obj") << ",\n"
        << "  \"fixed-vertices\": [\n"
        << "    {\n"
-       << "      \"filename\": " << quotePath(exampleDir / "box-zmin-fixed.txt") << ",\n"
+       << "      \"filename\": " << quotePath(zMinPath) << ",\n"
        << "      \"movement\": [0, 0, 0],\n"
        << "      \"coeff\": 1e5\n"
        << "    },\n"
        << "    {\n"
-       << "      \"filename\": " << quotePath(exampleDir / "box-zmax-push.txt") << ",\n"
+       << "      \"filename\": " << quotePath(zMaxPath) << ",\n"
        << "      \"movement\": [0, 0, 500.55],\n"
        << "      \"coeff\": 1e5\n"
        << "    }\n"
@@ -770,9 +805,7 @@ TEST(RunIPCSimSetupGTest, ShippedIPCExamplesStartCollisionFree)
   const std::vector<fs::path> configs{
     ipcExamples / "shell" / "shell-ipc.json",
     ipcExamples / "tet" / "box-hang" / "box-ipc.json",
-    ipcExamples / "tet" / "box-squash" / "box-ipc.json",
     ipcExamples / "cubic" / "box-hang" / "box-ipc.json",
-    ipcExamples / "cubic" / "box-squash" / "box-ipc.json",
     ipcExamples / "cubic" / "box-with-sphere" / "box-ipc.json",
   };
   for (const fs::path &configPath : configs) {

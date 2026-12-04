@@ -60,6 +60,8 @@
     README shows them in an "Examples" gallery
   - examples/cubic/box-with-sphere and examples/cubic/box-with-sphere-xlite are removed; the tetrahedral
     box-with-sphere and ipc/cubic/box-with-sphere remain
+  - the box-squash examples (examples/box-squash, examples/cubic/box-squash, examples/ipc/tet/box-squash
+    and examples/ipc/cubic/box-squash) are removed
 
 - Fixes
   - contact: CCD tunneling for tiny, sliver and coplanar primitives; slow CCD queries for sliding contact;

@@ -58,13 +58,12 @@ Current config convention:
 
 ## Previews
 
-Rendered from the `retNNNN.obj` frames each config writes (about 100 evenly spaced frames, 15 frames per second). Red dots mark held vertices; blue dots mark the vertices pulled to a moving target. In the `box` and `dragon-dyn` previews, grid lines show the shallow bowl in the top face of `bottom.obj`.
+Rendered from the `retNNNN.obj` frames each config writes (about 100 evenly spaced frames, 15 frames per second). Red dots mark held vertices. In the `box` and `dragon-dyn` previews, grid lines show the shallow bowl in the top face of `bottom.obj`.
 
 | Case | Preview |
 | --- | --- |
 | `box` | ![box](box/box.gif) |
 | `box-hang` | ![box-hang](box-hang/box-hang.gif) |
-| `box-squash` | ![box-squash](box-squash/box-squash.gif) |
 | `bunny` | ![bunny](bunny/bunny.gif) |
 | `dragon-dyn` | ![dragon-dyn](dragon-dyn/dragon-dyn.gif) |
 
@@ -89,20 +88,6 @@ Hanging variant of the cubic box setup. This case reuses the same cubic box mesh
 - observed mesh size: `125` vertices, `64` elements
 - run: `build/base_no_mkl/bin/runSim examples/cubic/box-hang/box.json`
 - animation: `build/base_no_mkl/bin/convertAnimation examples/cubic/box-hang/anim.json`
-
-### `box-squash`
-
-Material max-step stress case of the cubic box setup. It holds one full volume face (`box-zmin-fixed.txt`) and pulls the opposite full face (`box-zmax-push.txt`) by `-2.55` along the volume mesh `z` axis, about five times the box depth, both through soft attachments with `coeff = 1e5`. Contact is off (`contact-stiffness = 0`). It is not a physical or contact-rich demo:
-
-- the material max-step limiter, which `box.json` turns on with `"enable-material-max-step": true` (it is off by default), shortens Newton steps in about 80 of the 200 steps, which is what this case exercises
-- the held face is a spring, not a hard constraint, so it drifts as the box is crushed, and the pulled face ends up past it
-- from about step 130 Newton stops at its iteration limit without converging, the surface self-intersects, and the frames stop changing after about step 150
-
-- files: `box.obj`, `box.veg`, `box-surface.obj`, `box-zmin-fixed.txt`, `box-zmax-push.txt`, `box.json`, `anim.json`
-- mesher params: reuses the same cubic mesh asset as `box-hang`
-- observed mesh size: `125` vertices, `64` elements
-- run: `build/base_no_mkl/bin/runSim examples/cubic/box-squash/box.json`
-- animation: `build/base_no_mkl/bin/convertAnimation examples/cubic/box-squash/anim.json`
 
 ### `bunny`
 

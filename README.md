@@ -136,13 +136,13 @@ We provide three python scripts to test the installation.
         0.          0.         -1.4866991   0.          0.        -15.853046 ]]
     ```
 
-2. `pgo_run_sim.py`. It reads an input config file and runs the simulation, as the `runSim` tool does. It runs the tetrahedral examples in `examples/`: `box`, `box-hang`, `box-squash`, `box-with-sphere`, `bunny`, `dragon` (a static solve), and `dragon-dyn`. The cubic-mesh examples under `examples/cubic` need `runSim` (see [Cubic Mesher](#cubic-mesher)). Take the box example for illustration. You can run the box example from the repository root using the following command.
+2. `pgo_run_sim.py`. It reads an input config file and runs the simulation, as the `runSim` tool does. It runs the tetrahedral examples in `examples/`: `box`, `box-hang`, `box-with-sphere`, `bunny`, `dragon` (a static solve), and `dragon-dyn`. The cubic-mesh examples under `examples/cubic` need `runSim` (see [Cubic Mesher](#cubic-mesher)). Take the box example for illustration. You can run the box example from the repository root using the following command.
    
     ```bash
         python src/python/pypgo/pgo_run_sim.py examples/box/box.json
     ```
 
-    The output folder is resolved relative to the config file, so the box example writes a `retNNNN.obj` surface to `examples/box/ret-box/` every `dump-interval` steps. (`runSim` on the same config also writes a `deformNNNN.u` state file for every step.) The `box`, `box-hang` and `box-squash` examples finish in minutes. The others take much longer with `runSim` (`base` preset): on 16 cores, `bunny` took about 42 minutes and `box-with-sphere` about 4 hours. `dragon-dyn` took about 11 hours: 5.7 hours for its first 813 steps on 16 cores, where a step takes 35 to 60 seconds once the dragon reaches the ground, and 5.3 hours for the other 3187 steps on 64 cores.
+    The output folder is resolved relative to the config file, so the box example writes a `retNNNN.obj` surface to `examples/box/ret-box/` every `dump-interval` steps. (`runSim` on the same config also writes a `deformNNNN.u` state file for every step.) The `box` and `box-hang` examples finish in minutes. The others take much longer with `runSim` (`base` preset): on 16 cores, `bunny` took about 42 minutes and `box-with-sphere` about 4 hours. `dragon-dyn` took about 11 hours: 5.7 hours for its first 813 steps on 16 cores, where a step takes 35 to 60 seconds once the dragon reaches the ground, and 5.3 hours for the other 3187 steps on 64 cores.
 
     All simulation tools use implicit backward Euler (BE) time integration. `src/tools/runSim/runSim.cpp` also contains a TR-BDF2 integrator (it does not support friction), commented out, that can be swapped in. The box example should look like the first animation under [Examples](#examples).
 
@@ -166,46 +166,46 @@ We provide three python scripts to test the installation.
 
 ## Examples
 
-Each example folder under `examples/` holds a config and its meshes; most also hold an `anim.json` for the Alembic conversion. The animations below were rendered from the `retNNNN.obj` frames these configs produce (about 100 evenly spaced frames per example, played at 15 frames per second). Red dots mark held vertices; blue dots mark the vertices pulled to a moving target. Where the ground block `examples/bottom.obj` is in view, grid lines show the shallow bowl in its top face.
+Each example folder under `examples/` holds a config and its meshes; most also hold an `anim.json` for the Alembic conversion. The animations below were rendered from the `retNNNN.obj` frames these configs produce (about 100 evenly spaced frames per example, played at 15 frames per second). Red dots mark held vertices. Where the ground block `examples/bottom.obj` is in view, grid lines show the shallow bowl in its top face.
 
 <table>
   <tr><th colspan="3">Tetrahedral meshes: <code>runSim</code> and <code>pgo_run_sim.py</code></th></tr>
   <tr>
     <td align="center" width="33%"><img src="./examples/box/box.gif" width="260" alt="box"><br><code>box</code><br><sub>A soft cube falls into the shallow bowl in the ground block, bounces and comes to rest.</sub></td>
     <td align="center" width="33%"><img src="./examples/box-hang/box-hang.gif" width="260" alt="box-hang"><br><code>box-hang</code><br><sub>A cube held at one corner (red) swings under gravity.</sub></td>
-    <td align="center" width="33%"><img src="./examples/box-squash/box-squash.gif" width="260" alt="box-squash"><br><code>box-squash</code><br><sub>One face is held (red) and the opposite face (blue) is pulled 2.55 along &minus;z, five box depths.</sub></td>
+    <td align="center" width="33%"><img src="./examples/box-with-sphere/box-with-sphere.gif" width="260" alt="box-with-sphere"><br><code>box-with-sphere</code><br><sub>A soft slab and a sphere drop onto a block; the sphere settles on the slab.</sub></td>
   </tr>
   <tr>
-    <td align="center" width="33%"><img src="./examples/box-with-sphere/box-with-sphere.gif" width="260" alt="box-with-sphere"><br><code>box-with-sphere</code><br><sub>A soft slab and a sphere drop onto a block; the sphere settles on the slab.</sub></td>
     <td align="center" width="33%"><img src="./examples/bunny/bunny.gif" width="260" alt="bunny"><br><code>bunny</code><br><sub>A bunny drops onto a block.</sub></td>
     <td align="center" width="33%"><img src="./examples/dragon-dyn/dragon-dyn.gif" width="260" alt="dragon-dyn"><br><code>dragon-dyn</code><br><sub>A dragon drops into the bowl in the ground block and, with no friction or damping, slides back and forth across it.</sub></td>
+    <td align="center" width="33%"><img src="./examples/dragon/dragon-rest.png" width="260" alt="dragon"><br><code>dragon</code><br><sub>Static solve: the rest shape, with the held vertices in red.</sub></td>
   </tr>
   <tr>
-    <td align="center" width="33%"><img src="./examples/dragon/dragon-rest.png" width="260" alt="dragon"><br><code>dragon</code><br><sub>Static solve: the rest shape, with the held vertices in red.</sub></td>
     <td align="center" width="33%"><img src="./examples/dragon/dragon-deformed.png" width="260" alt="dragon"><br><sub>The static equilibrium under gravity.</sub></td>
     <td align="center" width="33%"><img src="./examples/shell/shell.gif" width="260" alt="shell"><br><code>shell</code><br><sub>Run with <code>runShellSim</code>: a sheet held along its top edge (red); the tool releases it after half the steps and it falls onto the ground.</sub></td>
+    <td></td>
   </tr>
   <tr><th colspan="3">Cubic meshes: <code>runSim</code> (see <a href="./examples/cubic/README.md"><code>examples/cubic</code></a>)</th></tr>
   <tr>
     <td align="center" width="33%"><img src="./examples/cubic/box/box.gif" width="260" alt="cubic/box"><br><code>cubic/box</code><br><sub>As <code>box</code>, on a cubic mesh.</sub></td>
     <td align="center" width="33%"><img src="./examples/cubic/box-hang/box-hang.gif" width="260" alt="cubic/box-hang"><br><code>cubic/box-hang</code><br><sub>As <code>box-hang</code>; the held corner is a different one.</sub></td>
-    <td align="center" width="33%"><img src="./examples/cubic/box-squash/box-squash.gif" width="260" alt="cubic/box-squash"><br><code>cubic/box-squash</code><br><sub>As <code>box-squash</code>.</sub></td>
+    <td align="center" width="33%"><img src="./examples/cubic/bunny/bunny.gif" width="260" alt="cubic/bunny"><br><code>cubic/bunny</code><br><sub>As <code>bunny</code>.</sub></td>
   </tr>
   <tr>
-    <td align="center" width="33%"><img src="./examples/cubic/bunny/bunny.gif" width="260" alt="cubic/bunny"><br><code>cubic/bunny</code><br><sub>As <code>bunny</code>.</sub></td>
     <td align="center" width="33%"><img src="./examples/cubic/dragon-dyn/dragon-dyn.gif" width="260" alt="cubic/dragon-dyn"><br><code>cubic/dragon-dyn</code><br><sub>As <code>dragon-dyn</code>, on a cubic mesh.</sub></td>
+    <td></td>
     <td></td>
   </tr>
   <tr><th colspan="3">IPC contact: <code>runIPCSim</code> (see <a href="./examples/ipc/README.md"><code>examples/ipc</code></a>)</th></tr>
   <tr>
     <td align="center" width="33%"><img src="./examples/ipc/tet/box-hang/box-hang.gif" width="260" alt="ipc/tet/box-hang"><br><code>ipc/tet/box-hang</code><br><sub>As <code>box-hang</code>.</sub></td>
-    <td align="center" width="33%"><img src="./examples/ipc/tet/box-squash/box-squash.gif" width="260" alt="ipc/tet/box-squash"><br><code>ipc/tet/box-squash</code><br><sub>As <code>box-squash</code>.</sub></td>
     <td align="center" width="33%"><img src="./examples/ipc/cubic/box-hang/box-hang.gif" width="260" alt="ipc/cubic/box-hang"><br><code>ipc/cubic/box-hang</code><br><sub>As <code>cubic/box-hang</code>.</sub></td>
+    <td align="center" width="33%"><img src="./examples/ipc/cubic/box-with-sphere/box-with-sphere.gif" width="260" alt="ipc/cubic/box-with-sphere"><br><code>ipc/cubic/box-with-sphere</code><br><sub>A soft slab and a sphere drop onto the floor plane y = &minus;1.</sub></td>
   </tr>
   <tr>
-    <td align="center" width="33%"><img src="./examples/ipc/cubic/box-squash/box-squash.gif" width="260" alt="ipc/cubic/box-squash"><br><code>ipc/cubic/box-squash</code><br><sub>As <code>cubic/box-squash</code>.</sub></td>
-    <td align="center" width="33%"><img src="./examples/ipc/cubic/box-with-sphere/box-with-sphere.gif" width="260" alt="ipc/cubic/box-with-sphere"><br><code>ipc/cubic/box-with-sphere</code><br><sub>A soft slab and a sphere drop onto the floor plane y = &minus;1.</sub></td>
     <td align="center" width="33%"><img src="./examples/ipc/shell/shell.gif" width="260" alt="ipc/shell"><br><code>ipc/shell</code><br><sub>A sheet held along its top edge (red), with self-contact.</sub></td>
+    <td></td>
+    <td></td>
   </tr>
 </table>
 
@@ -243,7 +243,7 @@ Main arguments:
 - `--output-surface`: optional extracted surface `.obj`
 - `--E`, `--nu`, `--density`: isotropic material parameters written into the output mesh
 
-Generated sample cubic assets are stored under `examples/cubic/`. See [`examples/cubic/README.md`](./examples/cubic/README.md) for the exact commands and parameters used for `box`, `box-hang`, `box-squash`, `bunny`, and `dragon-dyn`. IPC examples for `runIPCSim` are described in [`examples/ipc/README.md`](./examples/ipc/README.md).
+Generated sample cubic assets are stored under `examples/cubic/`. See [`examples/cubic/README.md`](./examples/cubic/README.md) for the exact commands and parameters used for `box`, `box-hang`, `bunny`, and `dragon-dyn`. IPC examples for `runIPCSim` are described in [`examples/ipc/README.md`](./examples/ipc/README.md).
 
 ### Shell Simulation
 

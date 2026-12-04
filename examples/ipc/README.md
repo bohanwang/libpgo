@@ -24,9 +24,7 @@ Run the shipped cases from the repo root:
 ```bash
 build/base_no_mkl/bin/runIPCSim examples/ipc/shell/shell-ipc.json
 build/base_no_mkl/bin/runIPCSim examples/ipc/tet/box-hang/box-ipc.json
-build/base_no_mkl/bin/runIPCSim examples/ipc/tet/box-squash/box-ipc.json
 build/base_no_mkl/bin/runIPCSim examples/ipc/cubic/box-hang/box-ipc.json
-build/base_no_mkl/bin/runIPCSim examples/ipc/cubic/box-squash/box-ipc.json
 build/base_no_mkl/bin/runIPCSim examples/ipc/cubic/box-with-sphere/box-ipc.json
 ```
 
@@ -35,9 +33,7 @@ Convert the dumped frames into Alembic:
 ```bash
 build/base_no_mkl/bin/convertAnimation examples/ipc/shell/anim.json
 build/base_no_mkl/bin/convertAnimation examples/ipc/tet/box-hang/anim.json
-build/base_no_mkl/bin/convertAnimation examples/ipc/tet/box-squash/anim.json
 build/base_no_mkl/bin/convertAnimation examples/ipc/cubic/box-hang/anim.json
-build/base_no_mkl/bin/convertAnimation examples/ipc/cubic/box-squash/anim.json
 build/base_no_mkl/bin/convertAnimation examples/ipc/cubic/box-with-sphere/anim.json
 ```
 
@@ -47,28 +43,24 @@ The JSON configs use paths relative to the config file, so they can be launched 
 
 ## What Each Case Contains
 
-The directory currently ships six runnable IPC inputs:
+The directory currently ships four runnable IPC inputs:
 
 - `examples/ipc/shell/shell-ipc.json`
 - `examples/ipc/tet/box-hang/box-ipc.json`
-- `examples/ipc/tet/box-squash/box-ipc.json`
 - `examples/ipc/cubic/box-hang/box-ipc.json`
-- `examples/ipc/cubic/box-squash/box-ipc.json`
 - `examples/ipc/cubic/box-with-sphere/box-ipc.json`
 
 The shell case lives directly under `examples/ipc/shell/`. The volume cases currently live under:
 
 - `examples/ipc/tet/box-hang/`
-- `examples/ipc/tet/box-squash/`
 - `examples/ipc/cubic/box-hang/`
-- `examples/ipc/cubic/box-squash/`
 - `examples/ipc/cubic/box-with-sphere/`
 
 The volume cases each contain:
 
 - the display surface mesh: `box.obj` (`box-with-sphere.obj` in `cubic/box-with-sphere`)
 - the volumetric mesh: `box.veg` (`box-with-sphere.veg` in `cubic/box-with-sphere`)
-- the fixed-vertex lists: `box-fixed.txt` in the `box-hang` cases, `box-zmin-fixed.txt` and `box-zmax-push.txt` in the `box-squash` cases, none in `cubic/box-with-sphere`
+- the fixed-vertex list: `box-fixed.txt` in the `box-hang` cases, none in `cubic/box-with-sphere`
 - the `runIPCSim` config: `box-ipc.json`
 - the `convertAnimation` config: `anim.json`
 
@@ -122,23 +114,6 @@ Minimal tetrahedral unified IPC hanging-box case. This is the compact tet sanity
 - animation: `build/base_no_mkl/bin/convertAnimation examples/ipc/tet/box-hang/anim.json`
 - Alembic output: `examples/ipc/tet/box-hang/box-hang-ipc-tet.abc`
 
-### `tet/box-squash`
-
-Tet unified IPC squash case with the material max-step limiter enabled. This setup is intentionally not contact-rich: it holds one full tet volume face and pulls the opposite face by `-2.55` along the volume mesh `z` axis, about five times the box depth, both through soft attachments with `coeff = 1e5`. In current runs the limiter never shortens a step (the max-step summary reports `materialClampCount=0` on all 200 steps), so this case checks that unified IPC runs with `enable-material-max-step = true`, not the clamp itself; the `runSim` case `examples/cubic/box-squash` does exercise it. Newton does not reach its tolerance on most steps.
-
-![tet/box-squash](tet/box-squash/box-squash.gif)
-
-Red dots: the held face; blue dots: the pulled face.
-
-- files: `box.obj`, `box.veg`, `box-zmin-fixed.txt`, `box-zmax-push.txt`, `box-ipc.json`, `anim.json`
-- material: `stable-neo`
-- IPC params: explicit `ipc-dhat = 0.002`, `ipc-kappa = 3000.0`
-- config note: `fixed-vertices` means tet simulation vertex indices
-- config note: `enable-material-max-step = true`
-- run: `build/base_no_mkl/bin/runIPCSim examples/ipc/tet/box-squash/box-ipc.json`
-- output: `examples/ipc/tet/box-squash/ret-box-squash-ipc/`
-- animation: `build/base_no_mkl/bin/convertAnimation examples/ipc/tet/box-squash/anim.json`
-
 ### `cubic/box-hang`
 
 Minimal cubic unified IPC hanging-box case. This case mirrors the tet setup, but drives contact and output from a cubic volumetric simulation mesh. Its `box-fixed.txt` holds a different bottom corner from the tet case.
@@ -153,21 +128,6 @@ Minimal cubic unified IPC hanging-box case. This case mirrors the tet setup, but
 - output: `examples/ipc/cubic/box-hang/ret-box-ipc/`
 - animation: `build/base_no_mkl/bin/convertAnimation examples/ipc/cubic/box-hang/anim.json`
 - Alembic output: `examples/ipc/cubic/box-hang/box-hang-ipc-cubic.abc`
-
-### `cubic/box-squash`
-
-Cubic unified IPC squash case with the material max-step limiter enabled. This mirrors the tet squash setup, but drives the embedded IPC path from a cubic volume mesh. As in the tet case, the limiter never shortens a step in current runs (`materialClampCount=0` on all 200 steps), and Newton does not reach its tolerance on most steps. The box buckles at around frame 110; the direction it buckles in is a symmetric choice that small numerical differences can flip.
-
-![cubic/box-squash](cubic/box-squash/box-squash.gif)
-
-- files: `box.obj`, `box.veg`, `box-zmin-fixed.txt`, `box-zmax-push.txt`, `box-ipc.json`, `anim.json`
-- material: `stable-neo`
-- IPC params: explicit `ipc-dhat = 0.002`, `ipc-kappa = 3000.0`
-- config note: `fixed-vertices` means cubic volume simulation vertex indices
-- config note: `enable-material-max-step = true`
-- run: `build/base_no_mkl/bin/runIPCSim examples/ipc/cubic/box-squash/box-ipc.json`
-- output: `examples/ipc/cubic/box-squash/ret-box-squash-ipc/`
-- animation: `build/base_no_mkl/bin/convertAnimation examples/ipc/cubic/box-squash/anim.json`
 
 ### `cubic/box-with-sphere`
 
@@ -192,9 +152,7 @@ After `runIPCSim` dumps the OBJ sequence, use the per-case animation config to c
 ```bash
 build/base_no_mkl/bin/convertAnimation examples/ipc/shell/anim.json
 build/base_no_mkl/bin/convertAnimation examples/ipc/tet/box-hang/anim.json
-build/base_no_mkl/bin/convertAnimation examples/ipc/tet/box-squash/anim.json
 build/base_no_mkl/bin/convertAnimation examples/ipc/cubic/box-hang/anim.json
-build/base_no_mkl/bin/convertAnimation examples/ipc/cubic/box-squash/anim.json
 build/base_no_mkl/bin/convertAnimation examples/ipc/cubic/box-with-sphere/anim.json
 ```
 
