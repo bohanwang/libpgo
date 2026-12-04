@@ -281,6 +281,7 @@ These apply to `runSim`, `runShellSim`, `runIPCSim`, and the Python and C entry 
 - Fixed vertex files: a vertex listed more than once is attached once, with a warning.
 - Output: besides the `retNNNN.obj` surfaces, the command-line tools write a `deformNNNN.u` state file for every step (displacement, velocity and acceleration) to the output folder, through a temporary file, so a killed run never leaves a truncated state. Large meshes produce a lot of data: the full `examples/cubic/box-with-sphere` run writes about 4 MB per step.
 - Restarts: `runSim` and `runShellSim` resume from the latest `deformNNNN.u` only with `"restart-from-u": true`; otherwise they start at frame 0 and overwrite existing frames. `runIPCSim` does the same and leaves other files in the output folder alone. When it restarts, it skips state files older than a lower frame's: a run that did not restart rewrote the lower frames, so those were left by a longer earlier run.
+- Element inversion: with `"enable-material-max-step": true`, `runSim` and `runIPCSim` shorten every Newton step so that no element inverts. It is off by default: it checks every element on every Newton iteration, and both volume materials (`stable-neo`, `stvk-vol`) stay finite when an element inverts.
 - Known bugs that are not fixed yet are listed in [KNOWN_ISSUES.md](./KNOWN_ISSUES.md).
 
 ---

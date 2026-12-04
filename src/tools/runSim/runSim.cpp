@@ -60,13 +60,6 @@ const nlohmann::json &requireEntryField(const nlohmann::json &entry, const char 
   return entry[field];
 }
 
-bool parseEnableMaterialMaxStep(const pgo::ConfigFileJSON &jconfig)
-{
-  return jconfig.exist("enable-material-max-step")
-    ? jconfig.getValue<bool>("enable-material-max-step", 1)
-    : true;
-}
-
 struct SolveMaxStepSummary
 {
   double minFeasibleAlphaThisSolve = 1.0;
@@ -268,7 +261,7 @@ try {
   try {
     initialized = RunSim::initializeVolumetricSimulation(*volumetricMesh, elasticMat,
       pgo::SolidDeformationModel::DeformationModelPlasticMaterial::VOLUMETRIC_DOF6,
-      parseEnableMaterialMaxStep(jconfig));
+      RunSim::parseEnableMaterialMaxStep(jconfig));
   }
   catch (const std::exception &err) {
     SPDLOG_LOGGER_ERROR(Logging::lgr(), "{}", err.what());

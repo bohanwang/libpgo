@@ -7,6 +7,8 @@
 
 namespace pgo
 {
+class ConfigFileJSON;
+
 namespace SolidDeformationModel
 {
 class SimulationMesh;
@@ -36,6 +38,12 @@ InitializedVolumetricSimulation initializeVolumetricSimulation(
   SolidDeformationModel::DeformationModelElasticMaterial elasticMat,
   SolidDeformationModel::DeformationModelPlasticMaterial plasticMat =
     SolidDeformationModel::DeformationModelPlasticMaterial::VOLUMETRIC_DOF6,
-  bool enableMaterialMaxStep = true);
+  bool enableMaterialMaxStep = false);
+
+// `enable-material-max-step` of a runSim or runIPCSim config: whether Newton
+// steps are shortened so that no element inverts. Off unless the config turns
+// it on: the check visits every element on every Newton iteration, and the
+// volume materials (stable-neo, stvk-vol) stay finite when an element inverts.
+bool parseEnableMaterialMaxStep(const ConfigFileJSON &jconfig);
 }  // namespace RunSim
 }  // namespace pgo

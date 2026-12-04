@@ -506,6 +506,28 @@ TEST(RunIPCSimCliGTest, VolumeSetupRespectsDisabledMaterialMaxStepFlag)
   EXPECT_FALSE(context.elasticEnergy->isMaterialMaxStepEnabled());
 }
 
+TEST(RunIPCSimCliGTest, VolumeSetupLeavesMaterialMaxStepOffUnlessTheConfigTurnsItOn)
+{
+  initializeRunIPCSimTestEnvironment();
+
+  ScopedTempDir tempDir;
+  const fs::path configPath = tempDir.path() / "tet-ipc-material-max-step.json";
+  writeTextFile(configPath, makeTetIPCConfig(tempDir.path(), 0, 1.0, true, false, "stable-neo", 1));
+
+  pgo::ConfigFileJSON config;
+  ASSERT_TRUE(config.open(configPath.string().c_str()));
+  config.handle()["enable-material-max-step"] = true;
+
+  const pgo::RunIPCSim::IpcSimulationContext enabled = pgo::RunIPCSim::buildVolumeIpcSimulation(config);
+  ASSERT_NE(enabled.elasticEnergy, nullptr);
+  EXPECT_TRUE(enabled.elasticEnergy->isMaterialMaxStepEnabled());
+
+  config.handle().erase("enable-material-max-step");
+  const pgo::RunIPCSim::IpcSimulationContext byDefault = pgo::RunIPCSim::buildVolumeIpcSimulation(config);
+  ASSERT_NE(byDefault.elasticEnergy, nullptr);
+  EXPECT_FALSE(byDefault.elasticEnergy->isMaterialMaxStepEnabled());
+}
+
 TEST(RunIPCSimCliGTest, LogFlagWritesCliOutputIntoOutputDirectory)
 {
   const fs::path binary = runIPCSimBinaryPath();

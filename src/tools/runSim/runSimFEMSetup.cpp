@@ -1,5 +1,6 @@
 #include "runSimFEMSetup.h"
 
+#include "configFileJSON.h"
 #include "cubicMesh.h"
 #include "deformationModel.h"
 #include "deformationModelAssembler.h"
@@ -89,5 +90,10 @@ InitializedVolumetricSimulation initializeVolumetricSimulation(
   initialized.elasticEnergy->setPlasticParams(initialized.plasticity);
 
   return initialized;
+}
+
+bool parseEnableMaterialMaxStep(const ConfigFileJSON &jconfig)
+{
+  return jconfig.exist("enable-material-max-step") && jconfig.getValue<bool>("enable-material-max-step", 1);
 }
 }  // namespace pgo::RunSim

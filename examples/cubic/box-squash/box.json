@@ -28,6 +28,7 @@
   "solver-eps": 1e-6,
   "solver-max-iter": 500,
   "elastic-material": "stable-neo",
+  "enable-material-max-step": true,
   "dump-interval": 1,
   "output": "ret-cubic-box-squash"
 }

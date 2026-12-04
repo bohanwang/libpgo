@@ -98,7 +98,7 @@ Hanging variant of the cubic box setup. This case reuses the same cubic box mesh
 
 Material max-step stress case of the cubic box setup. It holds one full volume face (`box-zmin-fixed.txt`) and pulls the opposite full face (`box-zmax-push.txt`) by `-2.55` along the volume mesh `z` axis, about five times the box depth, both through soft attachments with `coeff = 1e5`. Contact is off (`contact-stiffness = 0`). It is not a physical or contact-rich demo:
 
-- the material max-step limiter shortens Newton steps in about 80 of the 200 steps, which is what this case exercises
+- the material max-step limiter, which `box.json` turns on with `"enable-material-max-step": true` (it is off by default), shortens Newton steps in about 80 of the 200 steps, which is what this case exercises
 - the held face is a spring, not a hard constraint, so it drifts as the box is crushed, and the pulled face ends up past it
 - from about step 130 Newton stops at its iteration limit without converging, the surface self-intersects, and the frames stop changing after about step 150
 

@@ -18,6 +18,9 @@
     the config or meshes lost them); it overwrites frames in place, and a restart skips state files left
     by a longer earlier run
   - a fixed-vertex file that lists a vertex more than once attaches it once, with a warning
+  - runSim and runIPCSim shorten Newton steps to keep elements from inverting only with
+    `enable-material-max-step: true`; it is off by default (it checks every element on every Newton
+    iteration, and stable-neo and stvk-vol stay finite when inverted)
   - deformNNNN.u state files are written to a temporary file and renamed, so a killed run never leaves a truncated state
   - mesh, matrix and interpolation-weight saves report write errors (e.g. a full disk)
   - the static runSim result is written in the input units when `scale` != 1

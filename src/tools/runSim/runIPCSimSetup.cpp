@@ -277,13 +277,6 @@ SolidDeformationModel::DeformationModelElasticMaterial parseVolumeElasticMateria
     "runIPCSim phase1D tet/cubic only supports `elastic-material = stable-neo` or `stvk-vol`.");
 }
 
-bool parseEnableMaterialMaxStep(const pgo::ConfigFileJSON &jconfig)
-{
-  return jconfig.exist("enable-material-max-step")
-    ? jconfig.getValue<bool>("enable-material-max-step", 1)
-    : true;
-}
-
 struct ParsedFloorConfig
 {
   bool useFloor = false;
@@ -373,7 +366,7 @@ IpcSimulationContext buildShellIpcSimulation(const pgo::ConfigFileJSON &jconfig)
   loadSurfaceMeshAndRestPositions(surfaceMeshFilename, scale, surfaceMesh, surfaceRestPositions);
   const pgo::Mesh::BoundingBox surfaceBox(surfaceMesh.positions());
   const bool ipcHeuristic = jconfig.exist("ipc-heuristic") ? jconfig.getValue<bool>("ipc-heuristic", 1) : false;
-  const bool enableMaterialMaxStep = parseEnableMaterialMaxStep(jconfig);
+  const bool enableMaterialMaxStep = RunSim::parseEnableMaterialMaxStep(jconfig);
   const Contact::CIPC::SurfaceIPCCore::Parameters ipcParams = makeShellIPCParams(jconfig, surfaceBox);
   const ParsedFloorConfig floorConfig = parseFloorConfig(jconfig);
 
@@ -486,7 +479,7 @@ IpcSimulationContext buildVolumeIpcSimulation(const pgo::ConfigFileJSON &jconfig
   const double scale = parseScale(jconfig);
   const Contact::CIPC::SurfaceIPCCore::Parameters ipcParams = makeVolumeIPCParams(jconfig);
   const SolidDeformationModel::DeformationModelElasticMaterial elasticMat = parseVolumeElasticMaterial(jconfig);
-  const bool enableMaterialMaxStep = parseEnableMaterialMaxStep(jconfig);
+  const bool enableMaterialMaxStep = RunSim::parseEnableMaterialMaxStep(jconfig);
   const ParsedFloorConfig floorConfig = parseFloorConfig(jconfig);
 
   std::cout << "runIPCSim phase1D volume IPC parameters: "

@@ -798,6 +798,28 @@ TEST(RunSimVolumeMeshIOGTest, InitializeVolumetricSimulationCanDisableMaterialMa
   EXPECT_FALSE(initialized.elasticEnergy->isMaterialMaxStepEnabled());
 }
 
+TEST(RunSimVolumeMeshIOGTest, MaterialMaxStepIsOffUnlessTheConfigTurnsItOn)
+{
+  pgo::Logging::init();
+
+  pgo::ConfigFileJSON config;
+  ASSERT_TRUE(config.open(tetConfigPath().c_str()));
+  config.handle().erase("enable-material-max-step");
+  EXPECT_FALSE(pgo::RunSim::parseEnableMaterialMaxStep(config));
+  config.handle()["enable-material-max-step"] = false;
+  EXPECT_FALSE(pgo::RunSim::parseEnableMaterialMaxStep(config));
+  config.handle()["enable-material-max-step"] = true;
+  EXPECT_TRUE(pgo::RunSim::parseEnableMaterialMaxStep(config));
+
+  const VolumeMeshInputConfig meshConfig = pgo::RunSim::parseVolumeMeshInputConfig(config);
+  std::unique_ptr<VolumetricMesh> volumetricMesh = pgo::RunSim::loadValidatedVolumeMesh(meshConfig, config.getDouble("scale", 1));
+  ASSERT_NE(volumetricMesh, nullptr);
+  const auto initialized = pgo::RunSim::initializeVolumetricSimulation(
+    *volumetricMesh, pgo::SolidDeformationModel::DeformationModelElasticMaterial::STABLE_NEO);
+  ASSERT_NE(initialized.elasticEnergy, nullptr);
+  EXPECT_FALSE(initialized.elasticEnergy->isMaterialMaxStepEnabled());
+}
+
 TEST(RunSimVolumeMeshIOGTest, TetExternalContactEmbeddingMatchesBarycentricInterpolation)
 {
   const auto input = makeContactEmbeddingTestInput(tetConfigPath(), VolumetricMesh::TET);
