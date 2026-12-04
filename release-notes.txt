@@ -38,6 +38,15 @@
   - runShellSim and runIPCSim, whose shell material is fixed (configs carry no moduli), use the converted values
     of their former E' = 1 MPa, nu' = 0.4: E = 4.76 MPa, E_b = 1.19 MPa, nu = nu_b = 2/3. `ipc-heuristic` takes
     h E (1 + 2 nu) / (4 (1 + nu)^2) as the barrier stiffness, 3000 as before. The shell examples behave as before.
+  - koiter-fabric (ElasticModel2DFundamentalFormsFabric) measures its yarn invariants as I4 = e1.a e1, I6 = e2.a e2,
+    I8 = e1.a e2 and its bending as ei.(b - bbar) ej, with the warp e1 and weft e2 of unit length in the rest metric
+    abar, so they are 1, 1 and 0 at rest in any triangle's coordinates (they were e.(abar^-1 a) e: about 1e4 at
+    rest on a 1 cm face, where the exponential overflowed). The isotropic matrix term is the incompressible
+    neo-Hookean membrane mu0 / 2 (tr C + 1 / det C - 3), stress free at rest and resisting area loss without bound
+    (mu0 / 2 (tr C - 2) pulled every rest face inward and rewarded collapse). DeformationModelManager sets each
+    triangle's warp from its element fiber direction (setMesh), projected onto the rest face, and the weft
+    perpendicular to it in the rest metric; without fiber directions the warp lies along the face's first edge
+    (warp and weft were the face's two edge directions, not perpendicular, so the rest was sheared)
 
 - Examples and documentation
   - every example was rerun on the CPU (the longest ones for part of their steps); README.md, examples/cubic/README.md and examples/ipc/README.md are updated to match

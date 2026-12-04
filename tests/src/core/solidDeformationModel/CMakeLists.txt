@@ -57,7 +57,7 @@ set_property(TARGET tetVolumeConstraint_gtest PROPERTY FOLDER "tests/gtest")
 gtest_discover_tests(tetVolumeConstraint_gtest)
 
 add_executable(elasticModel2DFundamentalFormsFabric_gtest elasticModel2DFundamentalFormsFabric_gtest.cpp)
-target_link_libraries(elasticModel2DFundamentalFormsFabric_gtest PRIVATE GTest::gtest_main solidDeformationModel)
+target_link_libraries(elasticModel2DFundamentalFormsFabric_gtest PRIVATE GTest::gtest_main solidDeformationModel mesh)
 set_property(TARGET elasticModel2DFundamentalFormsFabric_gtest PROPERTY FOLDER "tests/gtest")
 gtest_discover_tests(elasticModel2DFundamentalFormsFabric_gtest)
 

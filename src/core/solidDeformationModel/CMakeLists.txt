@@ -16,6 +16,7 @@ set(SOLID_DEFORMATION_MODEL_HEADERS
   elasticModel2DFundamentalForms.h
   elasticModel2DFundamentalFormsFabric.h
   elasticModel2DFundamentalFormsSTVK.h
+  koiterFabricFrame.h
 
   invariantBasedMaterial.h
   invariantBasedMaterialStVK.h

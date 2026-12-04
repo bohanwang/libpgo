@@ -27,6 +27,7 @@ copyright to USC, MIT, NUS
 #include "elasticModel2DFundamentalForms.h"
 #include "elasticModel2DFundamentalFormsFabric.h"
 #include "elasticModel2DFundamentalFormsSTVK.h"
+#include "koiterFabricFrame.h"
 
 #include "plasticModel.h"
 #include "plasticModel3DDeformationGradient.h"
@@ -48,6 +49,7 @@ copyright to USC, MIT, NUS
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <stdexcept>
 
 namespace ES = pgo::EigenSupport;
 
@@ -636,18 +638,30 @@ void DeformationModelManager::init(DeformationModelPlasticMaterial plasticModelT
         data->elementMaterials[ele] = data->mooneyRivlinMaterials[ele];
       }
       else if (elasticMaterialType == DeformationModelElasticMaterial::KOITER_FABRIC) {
-        // const SimulationMeshKoiterFabricMaterial *mat = dynamic_cast<const SimulationMeshKoiterFabricMaterial *>(data->simulationMesh->getElementMaterial(ele, 0));
-        // PGO_ALOG(mat != nullptr);
-        // double E1 = mat->getE1();
-        // double E2 = mat->getE2();
-        // double G12 = mat->getG12();
-        // double nu12 = mat->getNu12();
-        // double nu21 = mat->getNu21();
-        // double bendingE1 = mat->getBendingE1();
-        // double bendingE2 = mat->getBendingE2();
-        // double bendingG12 = mat->getBendingG12();
-        ES::V2d dir0(1, 0), dir1(0, 1);
-        data->shellFabricMaterials[ele] = new ElasticModel2DFundamentalFormsFabric(dir0, dir1);
+        // The yarns of a triangle in its own coordinates, the multiples of
+        // x1 - x0 and x2 - x0 in which KoiterDeformationModel measures the
+        // fundamental forms: the warp is the element's fiber direction
+        // projected onto the rest face (along x1 - x0 without fiber
+        // directions), the weft perpendicular to it in the rest metric.
+        if (data->simulationMesh->getElementType() != SimulationMeshType::SHELL)
+          throw std::logic_error("koiter-fabric requires a shell mesh");
+        ES::V3d X[3];
+        for (int j = 0; j < 3; j++)
+          data->simulationMesh->getVertex(ele, j, X[j].data());
+        const ES::V3d e1 = X[1] - X[0], e2 = X[2] - X[0];
+        ES::M2d abar;
+        abar << e1.dot(e1), e1.dot(e2), e1.dot(e2), e2.dot(e2);
+        ES::V2d warp(1, 0);
+        if (data->fiberDirections.size()) {
+          try {
+            warp = koiterFabricDirection(data->fiberDirections.segment<3>(ele * 3), e1, e2);
+          }
+          catch (const std::invalid_argument &) {
+            throw std::invalid_argument(fmt::format("koiter-fabric: the fiber direction of element {} is normal to it.", ele));
+          }
+        }
+        const ES::M2d frame = koiterFabricFrame(warp, abar);
+        data->shellFabricMaterials[ele] = new ElasticModel2DFundamentalFormsFabric(frame.col(0), frame.col(1));
         data->elementMaterials[ele] = data->shellFabricMaterials[ele];
       }
       else if (elasticMaterialType == DeformationModelElasticMaterial::KOITER_STVK) {        

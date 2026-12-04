@@ -48,6 +48,10 @@ public:
   DeformationModelManager();
   ~DeformationModelManager();
 
+  // Fiber directions are 3 numbers per element (vertex) in space. For a
+  // KOITER_FABRIC shell, an element's direction is the warp of its yarns,
+  // projected onto its rest face (it must not be normal to the face); without
+  // them each face's warp lies along its first edge.
   void setMesh(const SimulationMesh *simulationMesh, const double *elementFiberDirections = nullptr, const double *vertexFiberDirections = nullptr);
   void init(DeformationModelPlasticMaterial plasticModelType, DeformationModelElasticMaterial elasticMaterialType);
   void setEnforceSPD(int enable);
