@@ -4,6 +4,7 @@
 #include "deformationModelManager.h"
 #include "pgoLogging.h"
 #include "simulationMesh.h"
+#include "triMeshGeo.h"
 
 #include <cmath>
 #include <memory>
@@ -207,4 +208,31 @@ TEST(DeformationModelManagerGTest, AlignedMatrixAccessorsWorkWithoutFibersForEve
     dmm.setElementAlignedMatrix(0, custom.data());
     EXPECT_EQ(elementAligned(dmm, 0), fiberAligned ? ES::M3d(custom * rotation.transpose()) : ES::M3d::Identity());
   }
+}
+
+TEST(DeformationModelManagerGTest, ShellFibersWithBoundaryEdgesGetFrames)
+{
+  // A shell element lists its three opposite vertices; at a boundary edge that
+  // index is -1, which must not be looked up as a vertex.
+  pgo::Logging::init();
+  const std::vector<double> vertices = { 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0 };
+  const std::vector<int> triangles = { 0, 1, 2, 1, 3, 2 };
+  pgo::Mesh::TriMeshGeo surface(4, vertices.data(), 2, triangles.data());
+  pgo::SolidDeformationModel::SimulationMeshENuhMaterial material(1000.0, 0.3, 1e-3);
+  std::shared_ptr<SimulationMesh> mesh(pgo::SolidDeformationModel::loadShellMesh(surface, &material));
+  // Each triangle has one neighbor across the shared edge (1, 2) and two boundary edges.
+  int missing = 0;
+  for (int k = 3; k < 6; k++)
+    missing += mesh->getVertexIndex(0, k) < 0;
+  ASSERT_EQ(missing, 2);
+
+  const ES::V3d fiber(0, 0, 1);  // parallel to the guide vector, so frames propagate between neighbors
+  const std::vector<double> elementFibers = repeat(fiber, 2), vertexFibers = repeat(fiber, 4);
+  DeformationModelManager dmm;
+  dmm.setMesh(mesh.get(), elementFibers.data(), vertexFibers.data());
+  dmm.init(DeformationModelPlasticMaterial::SHELL_FF_DOF0, DeformationModelElasticMaterial::KOITER_STVK);
+  for (int ele = 0; ele < 2; ele++)
+    expectFiberFrame(elementAligned(dmm, ele), fiber, "element", ele);
+  for (int vtx = 0; vtx < 4; vtx++)
+    expectFiberFrame(vertexAligned(dmm, vtx), fiber, "vertex", vtx);
 }

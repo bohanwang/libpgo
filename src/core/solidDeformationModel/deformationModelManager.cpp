@@ -226,10 +226,13 @@ void DeformationModelManagerImpl::computeFiberAxes()
 
   SPDLOG_LOGGER_INFO(pgo::Logging::lgr(), "Computing the fiber alignment transformation...");
 
+  // A shell element's opposite vertices are -1 where it has no neighbor.
   std::vector<std::vector<int>> vertexNearbyElements(nvtx);
   for (int i = 0; i < nele; i++) {
     for (int j = 0; j < simulationMesh->getNumElementVertices(); j++) {
-      vertexNearbyElements[simulationMesh->getVertexIndex(i, j)].push_back(i);
+      const int vid = simulationMesh->getVertexIndex(i, j);
+      if (vid >= 0)
+        vertexNearbyElements[vid].push_back(i);
     }
   }
 
@@ -241,7 +244,10 @@ void DeformationModelManagerImpl::computeFiberAxes()
     std::vector<std::vector<int>> elementNearbyElements(nele);
     for (int i = 0; i < nele; i++) {
       for (int j = 0; j < simulationMesh->getNumElementVertices(); j++) {
-        const auto &eles = vertexNearbyElements[simulationMesh->getVertexIndex(i, j)];
+        const int vid = simulationMesh->getVertexIndex(i, j);
+        if (vid < 0)
+          continue;
+        const auto &eles = vertexNearbyElements[vid];
         elementNearbyElements[i].insert(elementNearbyElements[i].end(), eles.begin(), eles.end());
       }
 
