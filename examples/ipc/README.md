@@ -89,12 +89,13 @@ Current config convention:
 
 ### `shell`
 
-Existing shell self-contact IPC example. This is the legacy shell-only setup under `examples/ipc`: the sheet hangs from the 14 top-edge vertices in `shell-fixed0.txt` for the whole run (`runShellSim` on `examples/shell` releases them after half the steps). Its 10000 steps take about half an hour or more in a release build.
+Existing shell self-contact IPC example. This is the legacy shell-only setup under `examples/ipc`: the sheet hangs from the left 14 of its 33 top-edge vertices, listed in `shell-fixed0.txt`, for the whole run (`runShellSim` on `examples/shell` releases them after half the steps). Its 10000 steps take about 17 minutes on 16 threads in a release build.
 
 ![shell](shell/shell.gif)
 
 - files: `shell.obj`, `shell-fixed0.txt`, `shell-ipc.json`, `anim.json`
 - material: `koiter-stvk` with the plane-stress law, fixed in `runIPCSim`: thickness 3 mm, membrane `E` ≈ 4.76 MPa, bending `E_b` ≈ 1.19 MPa, Poisson's ratio 2/3 for both (what the example was tuned with as `E = 1 MPa`, `nu = 0.4` before the law took plane-stress constants on the Green strain; see the release notes)
+- mass: `shell-areal-density` = 3.3 kg/m², a 3 mm rubber sheet (without the key it is 100)
 - IPC params: shell heuristic via `ipc-heuristic: true` (`ipc-dhat` = 1e-3 of the bounding-box diagonal, `ipc-kappa` = `h E (1 + 2 nu) / (4 (1 + nu)^2)` = 3000)
 - run: `build/base_no_mkl/bin/runIPCSim examples/ipc/shell/shell-ipc.json`
 - output: `examples/ipc/shell/ret-shell-ipc/`

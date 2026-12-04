@@ -20,5 +20,6 @@
   "elastic-material": "koiter-stvk",
   "dump-interval": 10,
   "output": "ret-shell-ipc",
-  "ipc-heuristic": true
+  "ipc-heuristic": true,
+  "shell-areal-density": 3.3
 }

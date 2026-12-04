@@ -52,5 +52,6 @@
   "solver-max-iter": 500,
   "elastic-material": "koiter-stvk",
   "dump-interval": 10,
-  "output": "ret-shell"
+  "output": "ret-shell",
+  "shell-areal-density": 3.3
 }

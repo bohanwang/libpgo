@@ -182,7 +182,7 @@ Each example folder under `examples/` holds a config and its meshes; most also h
   </tr>
   <tr>
     <td align="center" width="33%"><img src="./examples/dragon/dragon-deformed.png" width="260" alt="dragon"><br><sub>The static equilibrium under gravity.</sub></td>
-    <td align="center" width="33%"><img src="./examples/shell/shell.gif" width="260" alt="shell"><br><code>shell</code><br><sub>Run with <code>runShellSim</code>: a sheet held along its top edge (red); the tool releases it after half the steps and it falls onto the ground.</sub></td>
+    <td align="center" width="33%"><img src="./examples/shell/shell.gif" width="260" alt="shell"><br><code>shell</code><br><sub>Run with <code>runShellSim</code>: a rubber sheet held along the left part of its top edge (red); the tool releases it after half the steps and it falls onto the ground.</sub></td>
     <td></td>
   </tr>
   <tr><th colspan="3">Cubic meshes: <code>runSim</code> (see <a href="./examples/cubic/README.md"><code>examples/cubic</code></a>)</th></tr>
@@ -203,7 +203,7 @@ Each example folder under `examples/` holds a config and its meshes; most also h
     <td align="center" width="33%"><img src="./examples/ipc/cubic/box-with-sphere/box-with-sphere.gif" width="260" alt="ipc/cubic/box-with-sphere"><br><code>ipc/cubic/box-with-sphere</code><br><sub>A soft slab and a sphere drop onto the floor plane y = &minus;1.</sub></td>
   </tr>
   <tr>
-    <td align="center" width="33%"><img src="./examples/ipc/shell/shell.gif" width="260" alt="ipc/shell"><br><code>ipc/shell</code><br><sub>A sheet held along its top edge (red), with self-contact.</sub></td>
+    <td align="center" width="33%"><img src="./examples/ipc/shell/shell.gif" width="260" alt="ipc/shell"><br><code>ipc/shell</code><br><sub>A rubber sheet held along the left part of its top edge (red), with self-contact.</sub></td>
     <td></td>
     <td></td>
   </tr>
@@ -280,7 +280,7 @@ To also write the command-line output to `examples/shell/shell.log`, add `--log`
     build/base_no_mkl/bin/runShellSim examples/shell/shell.json --log
 ```
 
-The shells of `runShellSim` and `runIPCSim` use `koiter-stvk`, Koiter's shell energy with a St. Venant-Kirchhoff law (`ElasticModel2DFundamentalFormsSTVK`, element parameters `[E, nu, E_b, nu_b, h]`): the membrane density is `h (lambda / 2 tr(G)^2 + mu tr(G^2))` in the Green strain `G`, the bending density `h^3 / 12 (lambda / 2 tr(K)^2 + mu tr(K^2))` in the change of curvature `K`, with the plane-stress Lamé constants `lambda = E nu / (1 - nu^2)` and `mu = E / (2 (1 + nu))` of each pair (membrane `E, nu`, bending `E_b, nu_b`; Poisson's ratios in (-1, 1)). So `E` and `nu` are the sheet's Young's modulus and Poisson's ratio: a plate's bending rigidity is `E_b h^3 / (12 (1 - nu_b^2))`. The material is fixed in these tools: `h` = 3 mm, `E` ≈ 4.76 MPa, `E_b` ≈ 1.19 MPa and `nu = nu_b` = 2/3, the values that reproduce the bundled examples (see the release notes). The mass per rest area is `shell-areal-density`, in kg/m², independent of `h`; without the key it is 100.
+The shells of `runShellSim` and `runIPCSim` use `koiter-stvk`, Koiter's shell energy with a St. Venant-Kirchhoff law (`ElasticModel2DFundamentalFormsSTVK`, element parameters `[E, nu, E_b, nu_b, h]`): the membrane density is `h (lambda / 2 tr(G)^2 + mu tr(G^2))` in the Green strain `G`, the bending density `h^3 / 12 (lambda / 2 tr(K)^2 + mu tr(K^2))` in the change of curvature `K`, with the plane-stress Lamé constants `lambda = E nu / (1 - nu^2)` and `mu = E / (2 (1 + nu))` of each pair (membrane `E, nu`, bending `E_b, nu_b`; Poisson's ratios in (-1, 1)). So `E` and `nu` are the sheet's Young's modulus and Poisson's ratio: a plate's bending rigidity is `E_b h^3 / (12 (1 - nu_b^2))`. The material is fixed in these tools: `h` = 3 mm, `E` ≈ 4.76 MPa, `E_b` ≈ 1.19 MPa and `nu = nu_b` = 2/3, the values that reproduce the bundled examples (see the release notes). The mass per rest area is `shell-areal-density`, in kg/m², independent of `h`; without the key it is 100. The shell examples use 3.3, a 3 mm sheet of rubber (about 1100 kg/m³): at 100 the sheet weighs as much as a 3 cm one, stretches locally by up to about 40% under its own weight while it hangs, and crumples into folds a triangle wide.
 
 ### Notes on the simulation tools
 
