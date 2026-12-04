@@ -1,5 +1,8 @@
 #include "runSimStateIO.h"
 
+#include <fmt/format.h>
+
+#include <algorithm>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -60,5 +63,29 @@ void saveStateFile(const std::filesystem::path &target, const EigenSupport::MXd 
   writeFileAtomically(target, [&state](const std::filesystem::path &temporaryPath) {
     return EigenSupport::writeMatrix(temporaryPath.string().c_str(), state) == 0;
   });
+}
+
+std::vector<int> restartCandidateFrames(const std::filesystem::path &output, int numSteps, std::vector<int> *staleFrames)
+{
+  namespace fs = std::filesystem;
+  std::vector<int> candidates;
+  bool haveNewest = false;
+  fs::file_time_type newestTime{};
+  for (int frame = 0; frame < numSteps; ++frame) {
+    std::error_code ec;
+    const fs::file_time_type time = fs::last_write_time(output / fmt::format("deform{:04d}.u", frame), ec);
+    if (ec)
+      continue;
+    if (haveNewest && time < newestTime) {
+      if (staleFrames)
+        staleFrames->push_back(frame);
+      continue;
+    }
+    haveNewest = true;
+    newestTime = time;
+    candidates.push_back(frame);
+  }
+  std::reverse(candidates.begin(), candidates.end());
+  return candidates;
 }
 }  // namespace pgo::RunSim

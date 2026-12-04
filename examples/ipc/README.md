@@ -43,7 +43,7 @@ build/base_no_mkl/bin/convertAnimation examples/ipc/cubic/box-with-sphere/anim.j
 
 The JSON configs use paths relative to the config file, so they can be launched from the repo root without first changing into the case directory.
 
-`runIPCSim` deletes and recreates the output folder at the start of a run, unless the config sets `"restart-from-u": true`, in which case it resumes from the latest saved `deformNNNN.u`. Besides a `retNNNN.obj` surface every `dump-interval` steps, it writes a `deformNNNN.u` state file for every step.
+`runIPCSim` starts at frame 0 and overwrites the frames in the output folder, leaving other files there alone, unless the config sets `"restart-from-u": true`, in which case it resumes from the latest saved `deformNNNN.u` that is not older than a lower frame's (an older one was left by a longer earlier run). Besides a `retNNNN.obj` surface every `dump-interval` steps, it writes a `deformNNNN.u` state file for every step.
 
 ## What Each Case Contains
 

@@ -14,6 +14,9 @@
     OBJ faces that reference missing vertices, and malformed animation `scale` strings
   - runIPCSim and dynamic runShellSim runs reject start and restart states whose triangles intersect or touch
   - runShellSim, like runSim, resumes from saved frames only with `restart-from-u: true`
+  - runIPCSim no longer deletes its output folder at the start of a run (an output folder that also held
+    the config or meshes lost them); it overwrites frames in place, and a restart skips state files left
+    by a longer earlier run
   - a fixed-vertex file that lists a vertex more than once attaches it once, with a warning
   - deformNNNN.u state files are written to a temporary file and renamed, so a killed run never leaves a truncated state
   - mesh, matrix and interpolation-weight saves report write errors (e.g. a full disk)

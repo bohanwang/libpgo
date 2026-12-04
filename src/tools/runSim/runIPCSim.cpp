@@ -85,13 +85,9 @@ std::filesystem::path resolveRunIPCSimLogPath(const std::filesystem::path &outpu
   return outputFolder / "runIPCSim.log";
 }
 
-void clearOutputDirectory(const std::filesystem::path &outputFolder)
+void createOutputDirectory(const std::filesystem::path &outputFolder)
 {
   std::error_code ec;
-  std::filesystem::remove_all(outputFolder, ec);
-  if (ec)
-    throw std::runtime_error("Failed to clear output folder `" + outputFolder.string() + "`: " + ec.message());
-
   std::filesystem::create_directories(outputFolder, ec);
   if (ec)
     throw std::runtime_error("Failed to create output folder `" + outputFolder.string() + "`: " + ec.message());
@@ -170,12 +166,9 @@ int main(int argc, char *argv[])
     const bool restartFromU = jconfig.exist("restart-from-u") ? jconfig.getValue<bool>("restart-from-u", 1) : false;
     enableProfiling = jconfig.exist("profiling") ? jconfig.getValue<bool>("profiling", 1) : false;
 
-    if (restartFromU) {
-      std::filesystem::create_directories(outputFolder);
-    }
-    else {
-      clearOutputDirectory(outputFolder);
-    }
+    // Frames are overwritten in place; nothing else in the folder is touched,
+    // so an output folder that also holds the inputs is safe.
+    createOutputDirectory(outputFolder);
 
     if (enableCliLog) {
       const std::filesystem::path logPath = resolveRunIPCSimLogPath(outputFolder);
@@ -184,7 +177,7 @@ int main(int argc, char *argv[])
     pgo::Logging::init(nullptr, RunSim::resolveConfiguredLogLevel(jconfig));
 
     if (!restartFromU) {
-      std::cout << "restart-from-u=false; clearing output folder " << outputFolder << "." << std::endl;
+      std::cout << "restart-from-u=false; existing output files will be overwritten as frames are written." << std::endl;
     }
     if (enableProfiling) {
       pgo::Profiling::setProfilingEnabled(true);
@@ -230,10 +223,15 @@ int main(int argc, char *argv[])
 
     int frameStart = -1;
     if (restartFromU) {
-      for (int framei = numSimSteps - 1; framei >= 0; --framei) {
+      std::vector<int> staleFrames;
+      const std::vector<int> candidates = RunSim::restartCandidateFrames(outputFolder, numSimSteps, &staleFrames);
+      if (!staleFrames.empty())
+        std::cout << fmt::format("Restart: deform{:04d}.u and {} later state file(s) are older than a lower frame's, left by "
+                                 "an earlier run in this output; they are not continued from and are overwritten.",
+                       staleFrames.front(), staleFrames.size() - 1)
+                  << std::endl;
+      for (int framei : candidates) {
         const std::string deformFilename = fmt::format("{}/deform{:04d}.u", outputFolder.string(), framei);
-        if (!std::filesystem::exists(deformFilename))
-          continue;
 
         ES::MXd uMat;
         if (ES::readMatrix(deformFilename.c_str(), uMat) != 0)

@@ -567,7 +567,7 @@ TEST(RunIPCSimCliGTest, ProfilingConfigWritesSummaryToOutputLog)
   EXPECT_NE(contents.find("callCount="), std::string::npos);
 }
 
-TEST(RunIPCSimCliGTest, DefaultRunClearsOutputAndDoesNotRestartFromDeformState)
+TEST(RunIPCSimCliGTest, DefaultRunOverwritesFramesInPlaceAndDoesNotRestartFromDeformState)
 {
   const fs::path binary = runIPCSimBinaryPath();
   ASSERT_FALSE(binary.empty());
@@ -589,13 +589,71 @@ TEST(RunIPCSimCliGTest, DefaultRunClearsOutputAndDoesNotRestartFromDeformState)
           << quotePath(configPath);
 
   ASSERT_EQ(runCommand(command.str()), 0);
-  EXPECT_FALSE(fs::exists(sentinelPath));
+  // Files the run does not write are left alone.
+  EXPECT_TRUE(fs::exists(sentinelPath));
   ASSERT_TRUE(fs::exists(logPath));
 
   const std::string contents = readTextFile(logPath);
-  EXPECT_NE(contents.find("restart-from-u=false; clearing output folder"), std::string::npos);
+  EXPECT_NE(contents.find("restart-from-u=false; existing output files will be overwritten as frames are written."),
+    std::string::npos);
   EXPECT_NE(contents.find("Starting from frame 0."), std::string::npos);
   EXPECT_EQ(contents.find("Restarting from frame"), std::string::npos);
+}
+
+TEST(RunIPCSimCliGTest, OutputFolderThatHoldsTheConfigKeepsIt)
+{
+  const fs::path binary = runIPCSimBinaryPath();
+  ASSERT_FALSE(binary.empty());
+  ASSERT_TRUE(fs::exists(binary));
+
+  ScopedTempDir tempDir;
+  const fs::path configPath = tempDir.path() / "shell-ipc-output-here.json";
+  std::string config = makeShellIPCConfig(tempDir.path(), 1);
+  const std::string defaultOutput = quotePath(tempDir.path() / "shell-output");
+  const std::size_t pos = config.find(defaultOutput);
+  ASSERT_NE(pos, std::string::npos);
+  config.replace(pos, defaultOutput.size(), quotePath(tempDir.path()));
+  writeTextFile(configPath, config);
+
+  std::ostringstream command;
+  command << shellExecutable(binary) << " " << quotePath(configPath);
+
+  ASSERT_EQ(runCommand(command.str()), 0);
+  EXPECT_TRUE(fs::exists(configPath));
+  EXPECT_TRUE(fs::exists(tempDir.path() / "deform0000.u"));
+}
+
+TEST(RunIPCSimCliGTest, RestartSkipsStateFilesLeftByALongerEarlierRun)
+{
+  const fs::path binary = runIPCSimBinaryPath();
+  ASSERT_FALSE(binary.empty());
+  ASSERT_TRUE(fs::exists(binary));
+
+  ScopedTempDir tempDir;
+  const fs::path outputDir = tempDir.path() / "shell-output";
+  const fs::path configPath = tempDir.path() / "shell-ipc-restart-stale.json";
+  const fs::path logPath = outputDir / "runIPCSim.log";
+
+  // An earlier run reached frame 1; a later run that did not restart
+  // rewrote frame 0 and stopped. Frame 1 is then older than frame 0.
+  writeZeroShellRestartState(outputDir, 1);
+  writeZeroShellRestartState(outputDir, 0);
+  const fs::file_time_type frame0Time = fs::last_write_time(outputDir / "deform0000.u");
+  fs::last_write_time(outputDir / "deform0001.u", frame0Time - std::chrono::hours(1));
+
+  writeTextFile(configPath, addBoolConfigField(makeShellIPCConfig(tempDir.path(), 3), "restart-from-u", true));
+
+  std::ostringstream command;
+  command << shellExecutable(binary)
+          << " --log "
+          << quotePath(configPath);
+
+  ASSERT_EQ(runCommand(command.str()), 0);
+  const std::string contents = readTextFile(logPath);
+  EXPECT_NE(contents.find("Restart: deform0001.u and 0 later state file(s) are older than a lower frame's"),
+    std::string::npos);
+  EXPECT_NE(contents.find("Restarting from frame 0"), std::string::npos);
+  EXPECT_EQ(contents.find("Restarting from frame 1"), std::string::npos);
 }
 
 TEST(RunIPCSimCliGTest, RestartFromUTrueKeepsExistingDeformState)
@@ -623,7 +681,7 @@ TEST(RunIPCSimCliGTest, RestartFromUTrueKeepsExistingDeformState)
 
   const std::string contents = readTextFile(logPath);
   EXPECT_NE(contents.find("Restarting from frame 0"), std::string::npos);
-  EXPECT_EQ(contents.find("restart-from-u=false; clearing output folder"), std::string::npos);
+  EXPECT_EQ(contents.find("restart-from-u=false; existing output files will be overwritten"), std::string::npos);
 }
 
 TEST(RunIPCSimCliGTest, RestartStateThatPassesThroughItselfIsRejected)
