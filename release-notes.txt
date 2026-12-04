@@ -1,3 +1,44 @@
+-- unreleased
+
+- Build
+  - update Eigen to 5.0.1; autodiff 1.1.2 is patched for Eigen 5 when it is fetched
+  - compile every file that uses Eigen with the same instruction-set flags (mixed flags broke Eigen object layouts)
+  - keep Eigen's build tree out of the CMake user package registry
+  - fix the Ceres download, pin dependency versions, honor MKL_DIR, TBB_DIR and MKLROOT
+
+- Behaviour changes in the simulation tools (runSim, runShellSim, runIPCSim, pypgo, C API)
+  - a config that cannot be opened, or a config or runtime error, stops with a message and exit status 1
+    (the Python and C functions return 1)
+  - rejected up front: a zero, negative or non-finite `timestep`, `dump-interval` < 1, `num-timestep` < 0,
+    an unknown `sim-type`, out-of-range fixed vertex IDs, malformed `.veg` material lines,
+    OBJ faces that reference missing vertices, and malformed animation `scale` strings
+  - runIPCSim and dynamic runShellSim runs reject start and restart states whose triangles intersect or touch
+  - runShellSim, like runSim, resumes from saved frames only with `restart-from-u: true`
+  - a fixed-vertex file that lists a vertex more than once attaches it once, with a warning
+  - deformNNNN.u state files are written to a temporary file and renamed, so a killed run never leaves a truncated state
+  - mesh, matrix and interpolation-weight saves report write errors (e.g. a full disk)
+  - the static runSim result is written in the input units when `scale` != 1
+  - Alembic faces are written clockwise, as Alembic readers expect
+  - convertAnimation's displacement cache is opt-in (`"save-cache": 1`) and rebuilt when its inputs change
+  - the principal-stress constraint returns signed principal stresses sorted in descending order
+
+- Examples and documentation
+  - every example was rerun on the CPU (the longest ones for part of their steps); README.md, examples/cubic/README.md and examples/ipc/README.md are updated to match
+  - the IPC shell animation config converts all 1000 frames (sequence-range is [first, last))
+
+- Fixes
+  - contact: CCD tunneling for tiny, sliver and coplanar primitives; slow CCD queries for sliding contact;
+    friction gradient and Hessian consistent with the friction energy; a data race in self-contact detection;
+    scale-invariant IPC distance guards
+  - solvers: Newton stopping and status codes, line searches bounded by CCD and material limits,
+    NaN trial energies rejected, backward Euler precision far from the origin, TR-BDF2 stage energies,
+    max-step limiter for near-quadratic cubics
+  - deformation models: SmoothRS Hessian, fabric shear and bending derivatives, p-order pulling derivatives,
+    duplicate fixed-vertex pulls, principal-stress constraint derivatives, fiber frames
+  - meshes and IO: point-to-tet distance, degenerate triangle queries, tet neighbors and octree flags,
+    `.veg`/`.vegb` loading and saving, interpolation weights, inertia tensors, file handles on error paths
+  - pypgo and the C API: argument validation, leaks, exceptions crossing the C boundary
+
 -- v0.0.3
   - fix various bug in cmake
   - fix bugs about misusage of eigen library

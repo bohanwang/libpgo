@@ -6,25 +6,25 @@ The source code extends [VegaFEM](https://viterbi-web.usc.edu/~jbarbic/vega/) an
 ---
 
 ## Prebuilt (Experimental)
-The wheel package of following platform have been provided for ease of use. They are in `./dist` folder:
-- Ubuntu 24.04: `ubuntu24.04/pypgo-0.0.3-cp312-cp312-linux_x86_64.whl`. Note that you still need to install `gmp` and `mpfr` as suggested in the prerequisites. You may `apt install` them if needed.
+The wheel packages of the following platforms have been provided for ease of use. They are in the `./dist` folder:
+- Ubuntu 24.04: `ubuntu24.04/pypgo-0.0.3-cp312-cp312-linux_x86_64.whl` (Python 3.12) and `ubuntu24.04/pypgo-0.0.2-cp311-cp311-linux_x86_64.whl` (Python 3.11). Note that you still need to install `gmp` and `mpfr` as suggested in the prerequisites. You may `apt install` them if needed.
 - Ubuntu 22.04: `ubuntu22.04/pypgo-0.0.2-cp311-cp311-linux_x86_64.whl`. Note that you still need to install `gmp` and `mpfr` as suggested in the prerequisites. You may `apt install` them if needed. This version depends on a lower version of the libc, so it should be more compatible.
-- Windows: `win11/pypgo-0.0.3-cp312-cp312-win_amd64.whl`. The package is built under Windows 11, Visual Studio 2022. In theory, it supports other windows platforms.
-- MacOS Arm: `pypgo-0.0.3-cp312-cp312-macosx_26_0_arm64.whl`. The package is built under Tahoe 26.0.1 on Apple M3.
+- Windows: `win11/pypgo-0.0.3-cp312-cp312-win_amd64.whl` (Python 3.12) and `win11/pypgo-0.0.2-cp311-cp311-win_amd64.whl` (Python 3.11). The packages are built under Windows 11, Visual Studio 2022. In theory, they support other windows platforms.
+- MacOS Arm: `macosx15_arm/pypgo-0.0.3-cp312-cp312-macosx_26_0_arm64.whl`, built under Tahoe 26.0.1 on Apple M3, and `macosx15_arm/pypgo-0.0.2-cp311-cp311-macosx_15_0_arm64.whl` for macOS 15.
 
-Do `pip install ./dist/your-chosen.whl` to install the package. Note that the packages are experimental.
+Do `pip install ./dist/your-chosen.whl` to install the package. Note that the packages are experimental, and that they were built before the fixes listed under "unreleased" in [`release-notes.txt`](./release-notes.txt); build from source to get those.
 
 ---
 
 ## Prerequisites
 
-1. CMake >= **3.28**\
+1. CMake >= **3.28** (>= **3.29** to use the presets in `CMakePresets.json`, such as `cmake --preset base_no_mkl`)\
     We use several functionalities that are only supported by 3.28+. 
-    > In most cases, both system's CMake and Conda Environment's CMake have a lower version of CMake unfortunately. In this sitation, please install a new CMake into your system. The latest CMake, either pre-built binaries or source files, can be obtained directly from the [official](https://cmake.org/download/) website. Once installed, hook `cmake` to the newly installed one, either by adding the `your-new-cmake/bin` to the front of the `PATH` or by replacing the existing `cmake` executable with the new one.
+    > In most cases, both system's CMake and Conda Environment's CMake have a lower version of CMake unfortunately. In this situation, please install a new CMake into your system. The latest CMake, either pre-built binaries or source files, can be obtained directly from the [official](https://cmake.org/download/) website. Once installed, hook `cmake` to the newly installed one, either by adding the `your-new-cmake/bin` to the front of the `PATH` or by replacing the existing `cmake` executable with the new one.
 
 2. Compilers
-    1. GCC **11, 12, 13** for Ubuntu\
-        We use C++20, so only GCC 11, 12, and 13 are supported. You can get new gcc using `apt` or compile a new one from its source code.
+    1. GCC **11 or newer** for Ubuntu\
+        We use C++20, so GCC 11 or newer is required. The current code is tested with GCC 16.2. You can get new gcc using `apt` or compile a new one from its source code.
 
     2. Apple Clang (We tested on 15.0.0, Mac OS 14.5)\
         Earlier versions might work if it supports C++20.
@@ -106,7 +106,6 @@ We provide three python scripts to test the installation.
     Opening file torus.veg.
     #vtx:564
     #tets:1950
-    164,134,506,563
     L Info:
     10067040
     (10067040,)
@@ -116,7 +115,7 @@ We provide three python scripts to test the installation.
     503400
     (503400,)
     (503400,)
-    9695578.0
+    9.695578e+06
     [[  6.958279    0.          0.        -17.495821    0.          0.
        13.10052     0.          0.         -2.5629783   0.          0.       ]
      [  0.          6.958279    0.          0.        -17.495821    0.
@@ -137,25 +136,27 @@ We provide three python scripts to test the installation.
         0.          0.         -1.4866991   0.          0.        -15.853046 ]]
     ```
 
-2. `pgo_run_sim.py`. It reads input config file and run simulation. You can try `box`, `box-with-sphere`, `dragon`, and `dragon-dyn` to test different simulation results. Take the box example for illustration. You can run the box example using the following commands.
+2. `pgo_run_sim.py`. It reads an input config file and runs the simulation, as the `runSim` tool does. It runs the tetrahedral examples in `examples/`: `box`, `box-hang`, `box-squash`, `box-with-sphere`, `bunny`, `dragon` (a static solve), and `dragon-dyn`. The cubic-mesh examples under `examples/cubic` need `runSim` (see [Cubic Mesher](#cubic-mesher)). Take the box example for illustration. You can run the box example from the repository root using the following command.
    
     ```bash
         python src/python/pypgo/pgo_run_sim.py examples/box/box.json
     ```
 
-    The expected result will look like the first image. The time integrator is hard-coded as implicit backward Euler (BE). You are free to change it to implicit Newmark (NW) or TR-BDF2 integrator (not support friction).
+    The output folder is resolved relative to the config file, so the box example writes a `retNNNN.obj` surface to `examples/box/ret-box/` every `dump-interval` steps. (`runSim` on the same config also writes a `deformNNNN.u` state file for every step.) The `box`, `box-hang` and `box-squash` examples finish in minutes; `bunny`, `dragon-dyn` and `box-with-sphere` take hours.
+
+    The expected result will look like the first image. All simulation tools use implicit backward Euler (BE) time integration. `src/tools/runSim/runSim.cpp` also contains a TR-BDF2 integrator (it does not support friction), commented out, that can be swapped in. The previews below were recorded with earlier versions of the code.
     <table style="width: 100%; table-layout: fixed; border-collapse: collapse;">
         <tr>
-            <th style="width: 50%;text-align:center; border-top: 1px solid #ddd;">Box (NM)</th>
-            <th style="width: 50%;text-align:center; border-top: 1px solid #ddd;">Box with Sphere (NM)</th>
+            <th style="width: 50%;text-align:center; border-top: 1px solid #ddd;">Box</th>
+            <th style="width: 50%;text-align:center; border-top: 1px solid #ddd;">Box with Sphere</th>
         </tr>
         <tr>
             <td style="text-align: center; border-bottom: 1px solid #ddd;"><img src="./examples/box/box.gif" alt="box"></td>
             <td style="text-align: center; border-bottom: 1px solid #ddd;"><img src="./examples/box-with-sphere/box-with-sphere.gif" alt="box with sphere"></td>
         </tr>
         <tr>
-            <th style="width: 50%;text-align:center;">Dragon (BE)</th>
-            <th style="width: 50%;text-align:center;">Bunny (BE)</th>
+            <th style="width: 50%;text-align:center;">Dragon</th>
+            <th style="width: 50%;text-align:center;">Bunny</th>
         </tr>
         <tr>
             <td style="text-align: center; border-bottom: 1px solid #ddd;"><img src="./examples/dragon-dyn/dragon-dyn.gif" alt="dragon"></td>
@@ -177,13 +178,15 @@ We provide three python scripts to test the installation.
         python src/python/pypgo/pgo_dump_abc.py examples/box/anim.json examples/box/
     ```
 
-    The `convertAnimation` tool provides the same conversion on the CLI:
+    The `convertAnimation` tool provides the same conversion on the CLI (replace `<preset>` with the build preset you used, e.g. `base_no_mkl`):
 
     ```bash
-        convertAnimation examples/box/anim.json
+        build/<preset>/bin/convertAnimation examples/box/anim.json
     ```
 
-    If the optional second argument is omitted, the tool writes `.abc` files into the folder containing `anim.json`, and each output filename uses the mesh `name` field from the config.
+    If the optional second argument is omitted, the tool writes `.abc` files into the folder containing `anim.json`, and each output filename uses the mesh `name` field from the config. Faces are written clockwise, as Alembic readers such as Maya expect.
+
+    `sequence-range` is `[first, last)`: frames `first` to `last - 1` are converted. With `"save-cache": 1` at the top level of the config, the driving displacements of each mesh are cached in `<name>-uAll.u` next to the config and reused by later conversions; the cache is rebuilt when it is older than the config, the driving mesh or a sequence file, or does not match them. Without it, nothing is cached.
 
     An optional per-mesh `"scale": "embedded,embedding,displacement"` (default `"1,1,1"`) scales the display mesh (`embedded`) and the driving mesh (`embedding`). `objmesh` frames are read in the driving mesh file's units and scaled with the driving mesh, then the motion is multiplied by `displacement`, so a frame equal to the rest pose stays at the scaled rest pose. `u`/`uall` displacement files are multiplied by `displacement` only; if a file is in the driving mesh file's units, set `displacement` equal to `embedding`.
 
@@ -221,7 +224,7 @@ Main arguments:
 - `--output-surface`: optional extracted surface `.obj`
 - `--E`, `--nu`, `--density`: isotropic material parameters written into the output mesh
 
-Generated sample cubic assets are stored under `examples/cubic/`. See [`examples/cubic/README.md`](./examples/cubic/README.md) for the exact commands and parameters used for `box`, `box-hang`, `bunny`, `dragon-dyn`, and `box-with-sphere`.
+Generated sample cubic assets are stored under `examples/cubic/`. See [`examples/cubic/README.md`](./examples/cubic/README.md) for the exact commands and parameters used for `box`, `box-hang`, `box-squash`, `bunny`, `dragon-dyn`, `box-with-sphere`, and `box-with-sphere-xlite`. IPC examples for `runIPCSim` are described in [`examples/ipc/README.md`](./examples/ipc/README.md).
 
 ### Shell Simulation
 
@@ -243,6 +246,15 @@ To also write the command-line output to `examples/shell/shell.log`, add `--log`
 ```bash
     build/base_no_mkl/bin/runShellSim examples/shell/shell.json --log
 ```
+
+### Notes on the simulation tools
+
+These apply to `runSim`, `runShellSim`, `runIPCSim`, and the Python and C entry points that run a config (`pgo_run_sim.py`, `pgo_run_sim_from_config`).
+
+- Errors: a config that cannot be read or is invalid stops the run with a message, before any frame is written; the tools exit with status 1, and the Python and C functions return 1. This includes a `timestep` that is not finite and positive, `dump-interval` < 1, a negative `num-timestep`, an unknown `sim-type`, malformed `.veg` material lines, OBJ faces that reference missing vertices, and fixed vertex IDs outside the mesh. `runIPCSim`, and `runShellSim` in dynamic runs, also stop when the start state has triangles that intersect or touch.
+- Fixed vertex files: a vertex listed more than once is attached once, with a warning.
+- Output: besides the `retNNNN.obj` surfaces, the command-line tools write a `deformNNNN.u` state file for every step (displacement, velocity and acceleration) to the output folder, through a temporary file, so a killed run never leaves a truncated state. Large meshes produce a lot of data: the full `examples/cubic/box-with-sphere` run writes about 4 MB per step.
+- Restarts: `runSim` and `runShellSim` resume from the latest `deformNNNN.u` only with `"restart-from-u": true`; otherwise they start at frame 0 and overwrite existing frames. `runIPCSim` deletes and recreates its output folder at the start of a run unless `"restart-from-u": true` is set.
 
 ---
 
@@ -284,16 +296,16 @@ To enable all functionalities,
     cd libpgo
     mkdir build
     cd build
-    cmake .. -DPGO_ENABLE_FULL=1 -DDPGO_ENABLE_ALEMBIC=1 -DPGO_ENABLE_GMSH=1
+    cmake .. -DPGO_ENABLE_FULL=1 -DPGO_ENABLE_ALEMBIC=1 -DPGO_ENABLE_GMSH=1
 ```
-The last two flags work only if you have imath and gmesh libs.
+The last two flags work only if you have the Imath and gmsh libraries.
 
 ---
 
 ## Third-party libraries
 
 This library use the following third-party libraries:<br>
-alembic, argparse, autodiff, boost, ceres, cgal, fmt, geogram, gmesh, json, knitro, libigl, mkl, pybind11, spdlog, suitesparse, tbb, tinyobj-loader
+alembic, argparse, autodiff, boost, ceres, cgal, eigen (5.0.1), fmt, geogram, gmsh, json, knitro, libigl, mkl, pybind11, spdlog, suitesparse, tbb, tetgen, tinyobj-loader
 
 ---
 
