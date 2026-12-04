@@ -34,6 +34,12 @@ public:
   void setExcludedVertices(const std::vector<int> &excludedVertices);
   void setExcludedTriangles(const std::vector<int> &excludedTriangles_) { excludedTriangles = excludedTriangles_; }
 
+  // Off (the default) for the closed boundary of a volume: a sample inside an
+  // object counts as a contact only where the surface's outward normal faces
+  // the object. On for an open sheet (a shell), whose normal may face either
+  // way: every sample inside an object is a contact.
+  void setTwoSidedSurface(bool twoSided) { twoSidedSurface = twoSided; }
+
   // get embedding matrix
   const EigenSupport::SpMatD &getSampleEmbeddingMatrix() const { return interpolationMatrix; }
   const std::vector<double> &getSampleWeights() const { return sampleWeights; }
@@ -142,6 +148,7 @@ protected:
   std::vector<std::vector<double>> barycentricWeights;
 
   double lastCDTime = 0.0;
+  bool twoSidedSurface = false;
 };
 }  // namespace Contact
 

@@ -14,6 +14,11 @@
     OBJ faces that reference missing vertices, and malformed animation `scale` strings
   - runIPCSim and dynamic runShellSim runs reject start and restart states whose triangles intersect or touch
   - runShellSim, like runSim, resumes from saved frames only with `restart-from-u: true`
+  - runShellSim's contact with `external-objects` acts on both sides of the sheet; it acted only where the
+    sheet's normal faced the object, so parts facing away sank into it (by up to about 5 cm in examples/shell)
+    and were pushed out hard when they turned over
+  - runShellSim and runIPCSim take a shell's mass per rest area from `shell-areal-density` (kg/m^2; 100, the
+    value they always used, when the config has none)
   - runIPCSim no longer deletes its output folder at the start of a run (an output folder that also held
     the config or meshes lost them); it overwrites frames in place, and a restart skips state files left
     by a longer earlier run
@@ -55,6 +60,7 @@
 
 - Examples and documentation
   - every example was rerun on the CPU; README.md, examples/cubic/README.md and examples/ipc/README.md are updated to match
+  - README.md describes the three simulation tools (runSim, runShellSim, runIPCSim) and how their contact differs
   - the IPC shell animation config converts all 1000 frames (sequence-range is [first, last))
   - preview animations rendered from the output of this version replace the earlier recordings; the
     README shows them in an "Examples" gallery

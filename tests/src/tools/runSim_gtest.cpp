@@ -1097,6 +1097,63 @@ TEST(RunSimCliGTest, NonPositiveTimestepIsRejected)
   }
 }
 
+// A small square sheet starts 5 mm inside a ground box, with its normal facing
+// up (along the box's top face normal) or down. The ground must push it up in
+// both cases: it is open, so either side can touch the ground.
+TEST(RunShellSimCliGTest, GroundPushesASheetOutWhicheverWayItFaces)
+{
+  const fs::path binary = runShellSimBinaryPath();
+  ASSERT_FALSE(binary.empty());
+  ASSERT_TRUE(fs::exists(binary));
+
+  ScopedTempDir tempDir;
+  const fs::path groundPath = tempDir.path() / "ground.obj";
+  writeTextFile(groundPath,
+    "v -1 -1 -1\nv 1 -1 -1\nv -1 0 -1\nv 1 0 -1\nv -1 -1 1\nv 1 -1 1\nv -1 0 1\nv 1 0 1\n"
+    "f 3 7 8\nf 3 8 4\nf 1 2 6\nf 1 6 5\nf 2 4 8\nf 2 8 6\nf 1 5 7\nf 1 7 3\nf 5 6 8\nf 5 8 7\nf 1 3 4\nf 1 4 2\n");
+
+  for (bool faceUp : { true, false }) {
+    SCOPED_TRACE(faceUp ? "normal facing up" : "normal facing down");
+    const fs::path sheetPath = tempDir.path() / "sheet.obj";
+    const fs::path configPath = tempDir.path() / "sheet.json";
+    const fs::path outputDir = tempDir.path() / (faceUp ? "up" : "down");
+    writeTextFile(sheetPath, std::string("v -0.1 -0.005 -0.1\nv 0.1 -0.005 -0.1\nv 0.1 -0.005 0.1\nv -0.1 -0.005 0.1\n") +
+      (faceUp ? "f 1 3 2\nf 1 4 3\n" : "f 1 2 3\nf 1 3 4\n"));
+
+    nlohmann::json config = nlohmann::json::parse(
+      makeShellSimConfig(sheetPath, shellExampleDir() / "shell-fixed.txt", outputDir, 1, 1, 1e4));
+    config["fixed-vertices"] = nlohmann::json::array();
+    config["external-objects"] = { { { "filename", groundPath.generic_string() }, { "movement", { 0, 0, 0 } } } };
+    writeTextFile(configPath, config.dump(2));
+    ASSERT_EQ(exitCodeOf(runCommand(shellExecutable(binary) + " " + quotePath(configPath))), 0);
+
+    const ES::MXd state = readState(outputDir / "deform0000.u");
+    ASSERT_EQ(state.rows(), 12);
+    for (int vi = 0; vi < 4; vi++)
+      EXPECT_GT(state(vi * 3 + 1, 0), 0.0) << "vertex " << vi;
+  }
+}
+
+TEST(RunShellSimCliGTest, NonPositiveArealDensityIsRejected)
+{
+  const fs::path binary = runShellSimBinaryPath();
+  ASSERT_FALSE(binary.empty());
+  ASSERT_TRUE(fs::exists(binary));
+
+  ScopedTempDir tempDir;
+  const fs::path configPath = tempDir.path() / "shell-bad-density.json";
+  const fs::path outputDir = tempDir.path() / "shell-output";
+  for (double density : { 0.0, -1.0 }) {
+    SCOPED_TRACE(density);
+    nlohmann::json config = nlohmann::json::parse(
+      makeShellSimConfig(shellExampleDir() / "shell.obj", shellExampleDir() / "shell-fixed.txt", outputDir, 1, 1));
+    config["shell-areal-density"] = density;
+    writeTextFile(configPath, config.dump(2));
+    EXPECT_EQ(exitCodeOf(runCommand(shellExecutable(binary) + " " + quotePath(configPath))), 1);
+    EXPECT_FALSE(fs::exists(outputDir / "deform0000.u"));
+  }
+}
+
 TEST(RunShellSimCliGTest, NonPositiveTimestepIsRejected)
 {
   const fs::path binary = runShellSimBinaryPath();

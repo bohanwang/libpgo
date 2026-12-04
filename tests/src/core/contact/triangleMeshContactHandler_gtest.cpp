@@ -150,6 +150,54 @@ TEST(TriangleMeshContactHandlerGTest, ExternalContactWithoutEmbeddingRejectsMism
 
 namespace
 {
+// The closed box [-1, 1] x [-1, 0] x [-1, 1], with outward-facing triangles.
+pgo::Mesh::TriMeshGeo makeGroundBox()
+{
+  std::vector<ES::V3d> V;
+  for (int i = 0; i < 8; ++i)
+    V.emplace_back((i & 1) ? 1.0 : -1.0, (i & 2) ? 0.0 : -1.0, (i & 4) ? 1.0 : -1.0);
+  const std::vector<ES::V3i> T{
+    { 2, 6, 7 }, { 2, 7, 3 },  // y = 0
+    { 0, 1, 5 }, { 0, 5, 4 },  // y = -1
+    { 1, 3, 7 }, { 1, 7, 5 },  // x = 1
+    { 0, 4, 6 }, { 0, 6, 2 },  // x = -1
+    { 4, 5, 7 }, { 4, 7, 6 },  // z = 1
+    { 0, 2, 3 }, { 0, 3, 1 },  // z = -1
+  };
+  return pgo::Mesh::TriMeshGeo(V, T);
+}
+
+// The number of the vertices of a small horizontal triangle 1 cm under the
+// box's top face that the handler finds in contact. `faceUp` orients the
+// triangle's normal along +y, the same way as the face it is under.
+int countGroundContacts(bool faceUp, bool twoSided)
+{
+  const pgo::Mesh::TriMeshGeo ground = makeGroundBox();
+  const std::vector<pgo::Mesh::TriMeshRef> grounds{ pgo::Mesh::TriMeshRef(ground) };
+  const std::vector<ES::V3d> V{ ES::V3d(0, -0.01, 0), ES::V3d(0.1, -0.01, 0), ES::V3d(0, -0.01, 0.1) };
+  const std::vector<ES::V3i> T{ faceUp ? ES::V3i(0, 2, 1) : ES::V3i(0, 1, 2) };
+
+  TriangleMeshExternalContactHandler handler(V, T, 9, grounds, 1);
+  handler.setTwoSidedSurface(twoSided);
+  const ES::VXd u = ES::VXd::Zero(9);
+  handler.execute(u.data());
+  return handler.getNumCollidingSamples();
+}
+}  // namespace
+
+// A closed surface is in contact only where it faces the object; an open
+// sheet whose normal faces away from the object must not pass through it.
+TEST(TriangleMeshContactHandlerGTest, ExternalContactOfATwoSidedSurfaceIgnoresWhichWayItFaces)
+{
+  initializeLogging();
+  EXPECT_EQ(countGroundContacts(false, false), 3);
+  EXPECT_EQ(countGroundContacts(true, false), 0);
+  EXPECT_EQ(countGroundContacts(false, true), 3);
+  EXPECT_EQ(countGroundContacts(true, true), 3);
+}
+
+namespace
+{
 // Appends an n x n grid of triangles spanning origin + [0, 1] * du + [0, 1] * dv.
 void appendGrid(std::vector<ES::V3d> &V, std::vector<ES::V3i> &T, int n, const ES::V3d &origin, const ES::V3d &du, const ES::V3d &dv)
 {

@@ -2,6 +2,8 @@
 
 This directory contains runnable examples for `runIPCSim`, along with the per-case animation configs used by `convertAnimation`.
 
+`runIPCSim` handles all contact with IPC (Incremental Potential Contact): a barrier keeps surfaces a small distance apart, and Newton steps are shortened so that no part of a surface passes through another. The `runSim` examples elsewhere in `examples/` use penalty contact instead, which lets surfaces sink into obstacles and into each other a little; `runShellSim` (`examples/shell`) uses IPC within the sheet and penalty contact against obstacles. `runIPCSim` takes no obstacle meshes and has no friction; its only ground is an optional floor plane. Its configs take their own keys, which is why these examples have a folder of their own. See [Simulation tools](../../README.md#simulation-tools) in the top-level README.
+
 The current examples are meant to cover the three IPC entry points that exist in this repo today, and the conversion of their dumped frame sequences into Alembic caches:
 
 1. shell self-contact IPC

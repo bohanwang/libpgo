@@ -1,5 +1,10 @@
 #pragma once
 
+#include "configFileJSON.h"
+
+#include <cmath>
+#include <stdexcept>
+
 namespace pgo::RunSim
 {
 // The koiter-stvk material of the runShellSim and runIPCSim shells, which
@@ -45,5 +50,18 @@ inline double shellHeuristicIPCKappa(const ShellMaterial &material)
 {
   const double nu = material.poissonRatio;
   return material.thickness * material.youngsModulus * (1 + 2 * nu) / (4 * (1 + nu) * (1 + nu));
+}
+
+// `shell-areal-density` of a runShellSim or runIPCSim shell config: the shell's
+// mass per rest area in kg/m^2, independent of the thickness. Without the key
+// it is 100, the value these shells always had.
+inline constexpr double kDefaultShellArealDensity = 100;
+
+inline double parseShellArealDensity(const ConfigFileJSON &jconfig)
+{
+  const double density = jconfig.exist("shell-areal-density") ? jconfig.getDouble("shell-areal-density", 1) : kDefaultShellArealDensity;
+  if (!std::isfinite(density) || density <= 0)
+    throw std::invalid_argument("`shell-areal-density` must be finite and strictly positive.");
+  return density;
 }
 }  // namespace pgo::RunSim

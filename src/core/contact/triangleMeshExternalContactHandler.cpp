@@ -449,7 +449,7 @@ void TriangleMeshExternalContactHandler::execute()
       auto ret = meshBVTree.closestTriangleQuery(mesh, srcPos, nodeStack);
       ES::V3d tgtNormal = meshNormals.getPseudoNormal(mesh.triangles().data(), ret.triID, ret.feature);
 
-      if (tgtNormal.dot(srcNormal) > 0)
+      if (!twoSidedSurface && tgtNormal.dot(srcNormal) > 0)
         continue;
 
       ES::V3d tgtPos = ret.closestPosition;

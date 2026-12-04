@@ -1318,6 +1318,28 @@ TEST(RunIPCSimSetupGTest, UseFloorRequiresExplicitAxisHeightAndKappa)
   EXPECT_THROW(pgo::RunIPCSim::buildShellIpcSimulation(missingKappa), std::invalid_argument);
 }
 
+TEST(RunIPCSimSetupGTest, ShellMassFollowsShellArealDensity)
+{
+  initializeRunIPCSimTestEnvironment();
+
+  ScopedTempDir tempDir;
+  const fs::path configPath = tempDir.path() / "shell-density.json";
+  writeTextFile(configPath, makeShellIPCConfig(tempDir.path(), 0));
+
+  pgo::ConfigFileJSON config;
+  ASSERT_TRUE(config.open(configPath.string().c_str()));
+  const double defaultMass = pgo::RunIPCSim::buildShellIpcSimulation(config).M.sum();
+  ASSERT_GT(defaultMass, 0.0);
+
+  config.handle()["shell-areal-density"] = 0.25;
+  EXPECT_NEAR(pgo::RunIPCSim::buildShellIpcSimulation(config).M.sum(), defaultMass * 0.0025, 1e-12 * defaultMass);
+
+  for (double density : { 0.0, -1.0 }) {
+    config.handle()["shell-areal-density"] = density;
+    EXPECT_THROW(pgo::RunIPCSim::buildShellIpcSimulation(config), std::invalid_argument);
+  }
+}
+
 TEST(RunIPCSimSetupGTest, FloorEnabledSetupCreatesExtraGeneralImplicitForceModel)
 {
   initializeRunIPCSimTestEnvironment();

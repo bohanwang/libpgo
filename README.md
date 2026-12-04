@@ -211,6 +211,20 @@ Each example folder under `examples/` holds a config and its meshes; most also h
 
 ## Tools
 
+### Simulation tools
+
+Three command-line tools run a simulation from a JSON config (`<tool> <config.json>`). They differ in what they simulate and in how they handle contact:
+
+| Tool | What it simulates | Contact | Examples |
+| --- | --- | --- | --- |
+| `runSim` | A volume: a tetrahedral (`tet-mesh`) or cubic (`cubic-mesh`) `.veg` mesh, with a display surface (`surface-mesh`) that moves with it. Dynamic or static (`sim-type`). | Penalty: springs that push surfaces apart once they overlap, against obstacle meshes (`external-objects`, with optional friction) and between parts of the surface. Surfaces sink into obstacles and into each other a little, less with a larger `contact-stiffness`; `contact-stiffness` 0 turns contact off. | `examples/box`, `box-hang`, `box-with-sphere`, `bunny`, `dragon`, `dragon-dyn` and `examples/cubic/*`. `pgo_run_sim.py` runs the same configs. |
+| `runShellSim` | A thin sheet (`surface-mesh`, `koiter-stvk`; see [Shell Simulation](#shell-simulation)). Dynamic or static. A dynamic run releases the `fixed-vertices` after half its steps. | Penalty against obstacle meshes (`external-objects`), on either side of the sheet; IPC (below) between parts of the sheet. | `examples/shell` |
+| `runIPCSim` | A sheet, or a tetrahedral or cubic volume. Dynamic only. | IPC (Incremental Potential Contact) for all contact: a barrier keeps surfaces a small distance apart, and each Newton step is shortened so that no part of the surface passes through another. A run stops if its start state already intersects. There are no obstacle meshes and no friction; the only ground is an optional flat floor (`use-floor`), which is a penalty. | `examples/ipc/*` |
+
+The IPC examples have their own folder because `runIPCSim` takes different config keys (`ipc-dhat` and `ipc-kappa`, or `ipc-heuristic`, and the floor keys) and rejects `external-objects`. Most repeat a scene from the other folders: `ipc/tet/box-hang` and `ipc/cubic/box-hang` are `box-hang` and `cubic/box-hang` with IPC, `ipc/cubic/box-with-sphere` drops a slab and a sphere on a coarse cubic mesh onto a floor plane, and `ipc/shell` is the `examples/shell` sheet, held for the whole run, with no ground. See [`examples/ipc/README.md`](./examples/ipc/README.md).
+
+With `--log`, a tool also writes its command-line output to a file: `runSim` and `runShellSim` to `<config name>.log` next to the config, `runIPCSim` to `runIPCSim.log` in the output folder. All three use implicit backward Euler time integration and write their frames to the config's `output` folder (see [Notes on the simulation tools](#notes-on-the-simulation-tools)).
+
 ### Cubic Mesher
 
 `cubicMesher` converts a closed triangle surface mesh in `.obj` format into a cubic volumetric `.veg` mesh and can optionally export the extracted cubic surface as `.obj`.
@@ -266,7 +280,7 @@ To also write the command-line output to `examples/shell/shell.log`, add `--log`
     build/base_no_mkl/bin/runShellSim examples/shell/shell.json --log
 ```
 
-The shells of `runShellSim` and `runIPCSim` use `koiter-stvk`, Koiter's shell energy with a St. Venant-Kirchhoff law (`ElasticModel2DFundamentalFormsSTVK`, element parameters `[E, nu, E_b, nu_b, h]`): the membrane density is `h (lambda / 2 tr(G)^2 + mu tr(G^2))` in the Green strain `G`, the bending density `h^3 / 12 (lambda / 2 tr(K)^2 + mu tr(K^2))` in the change of curvature `K`, with the plane-stress Lamé constants `lambda = E nu / (1 - nu^2)` and `mu = E / (2 (1 + nu))` of each pair (membrane `E, nu`, bending `E_b, nu_b`; Poisson's ratios in (-1, 1)). So `E` and `nu` are the sheet's Young's modulus and Poisson's ratio: a plate's bending rigidity is `E_b h^3 / (12 (1 - nu_b^2))`. The material is fixed in these tools: `h` = 3 mm, `E` ≈ 4.76 MPa, `E_b` ≈ 1.19 MPa and `nu = nu_b` = 2/3, the values that reproduce the bundled examples (see the release notes).
+The shells of `runShellSim` and `runIPCSim` use `koiter-stvk`, Koiter's shell energy with a St. Venant-Kirchhoff law (`ElasticModel2DFundamentalFormsSTVK`, element parameters `[E, nu, E_b, nu_b, h]`): the membrane density is `h (lambda / 2 tr(G)^2 + mu tr(G^2))` in the Green strain `G`, the bending density `h^3 / 12 (lambda / 2 tr(K)^2 + mu tr(K^2))` in the change of curvature `K`, with the plane-stress Lamé constants `lambda = E nu / (1 - nu^2)` and `mu = E / (2 (1 + nu))` of each pair (membrane `E, nu`, bending `E_b, nu_b`; Poisson's ratios in (-1, 1)). So `E` and `nu` are the sheet's Young's modulus and Poisson's ratio: a plate's bending rigidity is `E_b h^3 / (12 (1 - nu_b^2))`. The material is fixed in these tools: `h` = 3 mm, `E` ≈ 4.76 MPa, `E_b` ≈ 1.19 MPa and `nu = nu_b` = 2/3, the values that reproduce the bundled examples (see the release notes). The mass per rest area is `shell-areal-density`, in kg/m², independent of `h`; without the key it is 100.
 
 ### Notes on the simulation tools
 
@@ -274,7 +288,7 @@ These apply to `runSim`, `runShellSim`, `runIPCSim`, and the Python and C entry 
 
 - Errors: a config that cannot be read or is invalid stops the run with a message, before any frame is written; the tools exit with status 1, and the Python and C functions return 1. This includes a `timestep` that is not finite and positive, `dump-interval` < 1, a negative `num-timestep`, an unknown `sim-type`, malformed `.veg` material lines, OBJ faces that reference missing vertices, and fixed vertex IDs outside the mesh. `runIPCSim`, and `runShellSim` in dynamic runs, also stop when the start state has triangles that intersect or touch.
 - Fixed vertex files: a vertex listed more than once is attached once, with a warning.
-- Output: besides the `retNNNN.obj` surfaces, the command-line tools write a `deformNNNN.u` state file for every step (displacement, velocity and acceleration) to the output folder, through a temporary file, so a killed run never leaves a truncated state. Large meshes produce a lot of data: the full `examples/cubic/box-with-sphere` run writes about 4 MB per step.
+- Output: besides the `retNNNN.obj` surfaces, the command-line tools write a `deformNNNN.u` state file for every step (displacement, velocity and acceleration) to the output folder, through a temporary file, so a killed run never leaves a truncated state. Large meshes produce a lot of data: the full `examples/dragon-dyn` run writes about 2.9 MB per step, 11.5 GB in all.
 - Restarts: `runSim` and `runShellSim` resume from the latest `deformNNNN.u` only with `"restart-from-u": true`; otherwise they start at frame 0 and overwrite existing frames. `runIPCSim` does the same and leaves other files in the output folder alone. When it restarts, it skips state files older than a lower frame's: a run that did not restart rewrote the lower frames, so those were left by a longer earlier run.
 - Element inversion: with `"enable-material-max-step": true`, `runSim` and `runIPCSim` shorten every Newton step so that no element inverts. It is off by default: it checks every element on every Newton iteration, and both volume materials (`stable-neo`, `stvk-vol`) stay finite when an element inverts.
 - Known bugs that are not fixed yet are listed in [KNOWN_ISSUES.md](./KNOWN_ISSUES.md).

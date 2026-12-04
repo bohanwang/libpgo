@@ -121,6 +121,9 @@ try {
   double fricCoeff = jconfig.getDouble("contact-friction-coeff", 1);
   double velEps = jconfig.getDouble("contact-vel-eps", 1);
 
+  // mass per rest area
+  const double arealDensity = RunSim::parseShellArealDensity(jconfig);
+
   // solver param
   double solverEps = jconfig.getDouble("solver-eps", 1);
   int solverMaxIter = jconfig.getInt("solver-max-iter", 1);
@@ -249,7 +252,7 @@ try {
 
   ES::SpMatD M;
   libiglInterface::computeMassMatrix(surfaceMesh, M, 1, 1);
-  M *= 100;
+  M *= arealDensity;
 
   // initialize gravity
   ES::VXd g(n3);
@@ -304,6 +307,9 @@ try {
     if (kinematicObjectsRef.size() && contactK > 0) {
       externalContactHandler = std::make_shared<Contact::TriangleMeshExternalContactHandler>(surfaceMesh.positions(), surfaceMesh.triangles(), n3,
         kinematicObjectsRef, contactSamples, nullptr, nullptr);
+      // The sheet is open: whichever way its normal faces, a sample inside an
+      // object is in contact.
+      externalContactHandler->setTwoSidedSurface(true);
     }
 
     // initialize contact

@@ -367,6 +367,7 @@ IpcSimulationContext buildShellIpcSimulation(const pgo::ConfigFileJSON &jconfig)
   const pgo::Mesh::BoundingBox surfaceBox(surfaceMesh.positions());
   const bool ipcHeuristic = jconfig.exist("ipc-heuristic") ? jconfig.getValue<bool>("ipc-heuristic", 1) : false;
   const bool enableMaterialMaxStep = RunSim::parseEnableMaterialMaxStep(jconfig);
+  const double arealDensity = RunSim::parseShellArealDensity(jconfig);
   const Contact::CIPC::SurfaceIPCCore::Parameters ipcParams = makeShellIPCParams(jconfig, surfaceBox);
   const ParsedFloorConfig floorConfig = parseFloorConfig(jconfig);
 
@@ -439,7 +440,7 @@ IpcSimulationContext buildShellIpcSimulation(const pgo::ConfigFileJSON &jconfig)
 
   ES::SpMatD M;
   libiglInterface::computeMassMatrix(surfaceMesh, M, 1, 1);
-  M *= 100;
+  M *= arealDensity;
 
   ES::MXd V;
   ES::MXi F;
